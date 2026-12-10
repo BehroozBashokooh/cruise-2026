@@ -434,7 +434,7 @@ function renderMap() {
   custom.filter(c => c.day === d.id && c.lat).forEach(p => {
     L.marker([p.lat, p.lon], { icon: pinIcon(CATHEX.mine, '📌') }).addTo(layers).bindPopup(popupHtml(p, d), { maxWidth: 260 })._pid = p.id;
   });
-  if (d.port) L.marker([d.port.lat, d.port.lon], { icon: L.divIcon({ className: '', html: '<div class="shipico">🛳</div>', iconSize: [28, 28], iconAnchor: [14, 14] }), zIndexOffset: 1000 }).addTo(layers).bindPopup(`<b>${esc(d.port.name)}</b>کشتی ما · all aboard ${hm(portTime(d, allAboard(d)))}`);
+  if (d.port) L.marker([d.port.lat, d.port.lon], { icon: L.divIcon({ className: '', html: '<div class="shipico">🛳</div>', iconSize: [28, 28], iconAnchor: [14, 14] }), zIndexOffset: 1000 }).addTo(layers).bindPopup(`<b>${esc(d.port.name)}</b>کشتی ما · ${d.last ? `رسیدن ${hm(portTime(d, d.arr))}، پیاده شدن` : d.embark ? `حرکت ${hm(portTime(d, d.dep))}` : `all aboard ${hm(portTime(d, allAboard(d)))}`}`);
   drawMe();
   setTimeout(() => {
     map.invalidateSize();
