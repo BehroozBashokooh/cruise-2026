@@ -700,7 +700,12 @@ addEventListener('hashchange', handleHash);
 /* periodic refresh of countdowns */
 setInterval(() => { if (view === 'day' || view === 'ret') { const y = scrollY; render(); scrollTo(0, y); } }, 60000);
 
-if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => {});
+  // a new version was installed: reload once so everyone sees the latest plans
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !window.__jgReloaded) { window.__jgReloaded = true; location.reload(); } });
+}
 net(); restoreInApp(); render(); handleHash(); fetchWx();
 locate(() => { if (view === 'day') renderDay(); }, true);
 window.JG = { DAYS, computeReturn, parseLatLon, b64e, b64d, pollText, show };   // for testing
