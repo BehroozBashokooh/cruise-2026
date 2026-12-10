@@ -372,7 +372,7 @@ function bindCommon(root) {
 }
 
 /* ---------- MAP view ---------- */
-let map, layers, planSel = 'all', focusId = null, meMarker, meCircle, tileLayer;
+let map, layers, planSel = 'all', focusId = null, meMarker, meCircle, tileLayer, landLayer;
 function initMap() {
   if (map) return;
   map = L.map('map', { zoomControl: true, attributionControl: true, preferCanvas: false });
@@ -380,9 +380,14 @@ function initMap() {
   // offline base: island outlines
   const land = [];
   for (const k in MAPS) for (const r of MAPS[k].rings) land.push(smoothRing(r, MAPS[k].smooth).map(([x, y]) => [y, x]));
-  map.createPane('land'); map.getPane('land').style.zIndex = 150;   // below tiles (200): only visible where no tile is loaded/cached
-  L.polygon(land, { pane: 'land', color: '#b9a07a', weight: 1.5, fillColor: '#efe6d2', fillOpacity: 1, interactive: false }).addTo(map);
+  // offline fallback only: a rough island outline, shown below the tiles and only when street tiles can't be loaded
+  map.createPane('land'); map.getPane('land').style.zIndex = 150;
+  landLayer = L.polygon(land, { pane: 'land', color: '#b9a07a', weight: 1.5, fillColor: '#efe6d2', fillOpacity: 1, interactive: false });
   tileLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, crossOrigin: true, attribution: '© OpenStreetMap' }).addTo(map);
+  tileLayer.on('tileerror', () => { if (!map.hasLayer(landLayer)) landLayer.addTo(map); });
+  tileLayer.on('load', () => { if (navigator.onLine && map.hasLayer(landLayer)) landLayer.remove(); });
+  if (!navigator.onLine) landLayer.addTo(map);
+  addEventListener('offline', () => { if (!map.hasLayer(landLayer)) landLayer.addTo(map); });
   layers = L.layerGroup().addTo(map);
   $('#locate').onclick = () => locate(m => { drawMe(); map.setView([m.lat, m.lon], Math.max(map.getZoom(), 15)); });
   $('#fitall').onclick = () => fitDay();
