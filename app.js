@@ -353,7 +353,7 @@ function renderDay() {
   <div class="filters">${[['all', 'همه'], ['see', '👁 دیدنی'], ['eat', '🍽 خوراک'], ['vibe', '✨ حال‌وهوا'], ['star', '⭐ ذخیره‌شده']].map(([k, t]) => `<button data-f="${k}" class="${catFilter === k ? 'on' : ''}">${t}</button>`).join('')}</div>
   ${list.map(p => placeCard(p, d, d.places.indexOf(p) + 1)).join('') || '<div class="empty">موردی نیست</div>'}
   ${mine.length ? `<h2 class="sec">📌 اضافه‌شده توسط شما</h2>${mine.map(p => placeCard(p, d)).join('')}` : ''}` : ''}
-  ${d.last || d.embark ? '' : `<div class="btns" style="margin-top:16px"><button class="btn or" data-go="ret">⛴ تنظیم هشدار بازگشت</button><button class="btn alt" data-go="more">📊 نظرسنجی برای گروه</button></div>`}`;
+  ${d.last || d.embark || d.sea ? '' : `<div class="btns" style="margin-top:16px"><button class="btn or" data-go="ret">⛴ تنظیم هشدار بازگشت</button><button class="btn alt" data-vote="1">🗳 رأی دادن در تلگرام</button></div>`}`;
   bindCommon($('#v-day'));
   $$('#v-day .filters button').forEach(b => b.onclick = () => { catFilter = b.dataset.f; renderDay(); });
 }
@@ -369,6 +369,7 @@ function bindCommon(root) {
   $$('[data-plan]', root).forEach(b => b.onclick = () => { planSel = b.dataset.plan; show('map'); });
   $$('[data-share]', root).forEach(b => b.onclick = () => sharePlace(b.dataset.share));
   $$('[data-go]', root).forEach(b => b.onclick = () => show(b.dataset.go));
+  $$('[data-vote]', root).forEach(b => b.onclick = () => tgVote(day()));
 }
 
 /* ---------- MAP view ---------- */
@@ -704,6 +705,7 @@ function handleHash() {
   history.replaceState(null, '', location.pathname);
   try {
     if (h.startsWith('p=')) { const [p, d] = placeById(h.slice(2)); if (p) { cur = DAYS.indexOf(d); focusId = p.id; show('map'); } return; }
+    if (h.startsWith('tg=')) { const t = b64d(h.slice(3)); if (t && t.t && t.c) { TG = t; store.set('tg', TG); toast(`به گروه «${t.n || ''}» وصل شد ✓`); show('more'); } return; }
     if (h.startsWith('add=')) { const it = unslim(b64d(h.slice(4))); confirmImport([it], []); return; }
     if (h.startsWith('list=')) { const pk = b64d(h.slice(5)); confirmImport((pk.c || []).map(unslim), (pk.s || []).filter(id => placeById(id)[0])); return; }
   } catch (e) { toast('لینک قابل خواندن نیست'); }
@@ -745,12 +747,59 @@ function renderIsl() {
 }
 let islJump = false;
 
+/* ---------- TELEGRAM POLL via the group's bot ---------- */
+let TG = store.get('tg', null);    // {t: bot token, c: chat id, n: group name, l: optional invite link}
+async function tgApi(method, params) {
+  const r = await fetch(`https://api.telegram.org/bot${TG.t}/${method}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(params || {}) });
+  const j = await r.json(); if (!j.ok) throw new Error(j.description || 'telegram'); return j.result;
+}
+function pollSpec(d) {
+  const q = fa(`🗳 برنامهٔ ${d.dow} ${+d.date.slice(8)} دسامبر · ${d.islandFa}`);
+  const opts = d.plans.map(p => fa(`${TIER[p.tier].i} ${p.title}`).slice(0, 100));
+  opts.push('🛳 می‌مانم روی کشتی');
+  return { q, opts };
+}
+function tgMsgLink(msgId) {
+  const c = String(TG.c);
+  if (c.startsWith('-100')) return `https://t.me/c/${c.slice(4)}/${msgId}`;
+  return TG.l || 'tg://';
+}
+async function tgVote(d) {
+  if (!TG) { show('more'); toast('اول ربات گروه را وصل کنید (پایین همین صفحه)'); return; }
+  if (!navigator.onLine) { toast('برای نظرسنجی اینترنت لازم است'); return; }
+  const { q, opts } = pollSpec(d);
+  toast('در حال بررسی تلگرام…', 2500);
+  try {
+    const chat = await tgApi('getChat', { chat_id: TG.c });
+    const pin = chat.pinned_message;
+    let msgId;
+    if (pin && pin.poll && pin.poll.question === q) msgId = pin.message_id;        // someone already created it
+    else {
+      await tgApi('sendMessage', { chat_id: TG.c, text: pollText(d), disable_web_page_preview: true });
+      const m = await tgApi('sendPoll', { chat_id: TG.c, question: q, options: opts, is_anonymous: false, allows_multiple_answers: false });
+      msgId = m.message_id;
+      try { await tgApi('pinChatMessage', { chat_id: TG.c, message_id: msgId, disable_notification: false }); } catch (e) { /* bot not admin: poll still works */ }
+      toast('نظرسنجی در گروه ساخته شد ✓');
+    }
+    store.set('poll-' + d.id, msgId);
+    location.href = tgMsgLink(msgId);
+  } catch (e) { toast('خطای تلگرام: ' + e.message, 5000); }
+}
+function tgSetupLink() { return APP_URL + '#tg=' + b64e(TG); }
+async function tgFindChats(token) {
+  const r = await fetch(`https://api.telegram.org/bot${token}/getUpdates`); const j = await r.json();
+  if (!j.ok) throw new Error(j.description);
+  const chats = {};
+  for (const u of j.result) { const c = (u.my_chat_member || u.message || u.chat_member || {}).chat; if (c && (c.type === 'group' || c.type === 'supergroup')) chats[c.id] = c.title; }
+  return chats;
+}
+
 /* ---------- MORE view ---------- */
 let pollDay = null;
 function pollText(d) {
   const L = [1, 2, 3, 4].map(n => `▫️ گزینهٔ ${n}:`);
   const lines = [`🗳 برنامهٔ فردا · ${d.dow} ${dateFa(d)} · ${d.islandFa}`,
-    d.arr ? `⚓ کشتی ${hm(portTime(d, d.arr))} تا ${hm(portTime(d, d.dep))} · ⏰ all aboard ${hm(portTime(d, allAboard(d)))}` : `🚢 حرکت کشتی ${hm(portTime(d, d.dep))} · آخرین چک‌این حدود ${hm(portTime(d, allAboard(d)))}`, '',
+    d.sea ? '🌊 روز دریا' : d.arr ? `⚓ کشتی ${hm(portTime(d, d.arr))} تا ${hm(portTime(d, d.dep))} · ⏰ all aboard ${hm(portTime(d, allAboard(d)))}` : `🚢 حرکت کشتی ${hm(portTime(d, d.dep))} · آخرین چک‌این حدود ${hm(portTime(d, allAboard(d)))}`, '',
     ...pollWx(d),
     ...d.plans.map((p, i) => `${L[i]} ${TIER[p.tier].i} ${p.title}\n    ⏱ ${p.time} · 💶 ${p.cost} · ${EFF[p.effort]}${wxBadge(p, d).includes('bad') ? '\n    ⚠️ با هوای پیش‌بینی‌شده توصیه نمی‌شود' : ''}`),
     `${L[d.plans.length]} 🛳 می‌مانم روی کشتی`, '',
@@ -772,8 +821,17 @@ function renderMore() {
     <p class="small" style="margin:0">متن آماده برای گروه تلگرام. هر کس گزینهٔ خودش را انتخاب می‌کند؛ لازم نیست همه با هم باشند.</p>
     <div class="row"><select id="pd">${DAYS.map((d, i) => d.plans.length && !d.sea ? `<option value="${i}" ${i === pollDay ? 'selected' : ''}>${fa('روز ' + d.n)} · ${esc(d.islandFa)} · ${dateFa(d)}</option>` : '').join('')}</select></div>
     <div class="poll" id="poll">${esc(pollText(pd))}</div>
-    <div class="btns"><button class="btn" id="pcopy">کپی متن</button><a class="btn or" target="_blank" rel="noopener" href="${tgShare(APP_URL, pollText(pd))}">ارسال به تلگرام</a></div>
-    <p class="small">یا در تلگرام از 📎 ← Poll یک نظرسنجی واقعی با همین گزینه‌ها بسازید.</p></div>
+    <div class="btns"><button class="btn or" id="pvote">🗳 رأی دادن در تلگرام</button><button class="btn alt" id="pcopy">کپی متن</button></div>
+    <p class="small">${TG ? `وصل به گروه «${esc(TG.n || '')}». اولین نفری که این دکمه را بزند، نظرسنجی را در گروه می‌سازد و سنجاق می‌کند؛ بقیه به همان نظرسنجی می‌رسند.` : 'برای ساختن خودکار نظرسنجی در گروه، ربات گروه را در پایین همین صفحه وصل کنید. تا آن موقع می‌توانید متن را کپی کنید.'}</p></div>
+
+  <div class="card"><h3>🤖 ربات گروه تلگرام</h3>
+    ${TG ? `<p style="margin:0">✓ وصل به «${esc(TG.n || TG.c)}»</p>
+      <div class="btns"><a class="btn" target="_blank" rel="noopener" href="${tgShare(tgSetupLink(), 'برای وصل شدن جزیره‌گرد به نظرسنجی‌های گروه، این لینک را یک بار باز کنید 👇 (لطفاً بیرون گروه نفرستید)')}">ارسال لینک اتصال به گروه</a><button class="btn alt" id="tgoff">قطع اتصال</button></div>
+      <p class="small">لینک اتصال کلید ربات را دارد؛ فقط در گروه خودمان بفرستید.</p>`
+    : `<p class="small" style="margin:0">فقط سازمان‌دهنده یک بار انجام می‌دهد: ۱) در تلگرام به @BotFather پیام دهید، /newbot را بزنید و توکن را بگیرید. ۲) ربات را به گروه اضافه کنید و ادمین کنید (اجازهٔ سنجاق پیام). ۳) یک پیام در گروه بفرستید. ۴) توکن را اینجا بچسبانید.</p>
+      <input type="text" id="tgtok" placeholder="توکن ربات (123456:ABC…)" style="direction:ltr;margin-top:6px">
+      <div class="btns"><button class="btn" id="tgfind">پیدا کردن گروه</button></div><div id="tgchats"></div>`}
+  </div>
 
   <h2 class="sec">💡 نکته‌های مهم</h2>
   ${TIPS.map(x => `<div class="tip"><b>${esc(x.t)}</b>${esc(x.d)}</div>`).join('')}
@@ -785,6 +843,17 @@ function renderMore() {
     <p class="small" id="ver">نسخهٔ ${fa(window.TRIP.version)}</p></div>`;
   $('#pd').onchange = e => { pollDay = +e.target.value; renderMore(); };
   $('#pcopy').onclick = () => copy(pollText(pd));
+  $('#pvote').onclick = () => tgVote(pd);
+  if ($('#tgoff')) $('#tgoff').onclick = () => { if (confirm('اتصال ربات از این گوشی حذف شود؟')) { TG = null; store.set('tg', null); renderMore(); } };
+  if ($('#tgfind')) $('#tgfind').onclick = async () => {
+    const tok = $('#tgtok').value.trim(); if (!/^\d+:[\w-]+$/.test(tok)) { toast('توکن درست نیست'); return; }
+    try {
+      const chats = await tgFindChats(tok);
+      const ids = Object.keys(chats);
+      $('#tgchats').innerHTML = ids.length ? ids.map(id => `<button class="btn sm alt" data-chat="${esc(id)}">${esc(chats[id])}</button>`).join(' ') : '<p class="small">گروهی پیدا نشد. ربات را به گروه اضافه کنید، یک پیام در گروه بفرستید و دوباره امتحان کنید.</p>';
+      $$('[data-chat]').forEach(b => b.onclick = () => { TG = { t: tok, c: b.dataset.chat, n: chats[b.dataset.chat] }; store.set('tg', TG); toast('وصل شد ✓'); renderMore(); });
+    } catch (e) { toast('خطا: ' + e.message, 4000); }
+  };
   $('#warm').onclick = warmMaps;
 }
 async function warmMaps() {
