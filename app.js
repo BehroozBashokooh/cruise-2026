@@ -834,6 +834,11 @@ function renderMore() {
       <div class="btns"><button class="btn" id="tgfind">پیدا کردن گروه</button></div><div id="tgchats"></div>`}
   </div>
 
+  <div class="card"><h3>📋 چسباندن لینک</h3>
+    <p class="small" style="margin:0">اگر اپ را روی صفحهٔ اصلی آیفون نصب کرده‌اید، لینک‌هایی که در تلگرام می‌زنید در Safari باز می‌شوند، نه در اپ. لینک را در تلگرام کپی کنید (انگشت را روی لینک نگه دارید ← Copy) و اینجا بچسبانید.</p>
+    <input type="url" id="pastelink" placeholder="https://behroozbashokooh.github.io/cruise-2026/#…" style="direction:ltr;margin-top:6px">
+    <div class="btns"><button class="btn" id="pastego">اعمال لینک</button></div></div>
+
   <h2 class="sec">💡 نکته‌های مهم</h2>
   ${TIPS.map(x => `<div class="tip"><b>${esc(x.t)}</b>${esc(x.d)}</div>`).join('')}
 
@@ -845,6 +850,7 @@ function renderMore() {
   $('#pd').onchange = e => { pollDay = +e.target.value; renderMore(); };
   $('#pcopy').onclick = () => copy(pollText(pd));
   $('#pvote').onclick = () => tgVote(pd);
+  $('#pastego').onclick = () => { const v = $('#pastelink').value.trim(); const i = v.indexOf('#'); if (i < 0) { toast('این لینک چیزی برای افزودن ندارد'); return; } history.replaceState(null, '', location.pathname + v.slice(i)); handleHash(); };
   if ($('#tgoff')) $('#tgoff').onclick = () => { if (confirm('اتصال ربات از این گوشی حذف شود؟')) { TG = null; store.set('tg', null); renderMore(); } };
   if ($('#tgfind')) $('#tgfind').onclick = async () => {
     const tok = $('#tgtok').value.trim(); if (!/^\d+:[\w-]+$/.test(tok)) { toast('توکن درست نیست'); return; }
