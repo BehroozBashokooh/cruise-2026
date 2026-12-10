@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>جزیره‌گرد · هفت‌خوانِ قناری</title>
+<meta name="theme-color" content="#0b2545">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="جزیره‌گرد">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="vendor/leaflet.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header id="top">
+  <div class="brand">
+    <div><b>جزیره‌گرد</b><small>هفت‌خوانِ قناری · MSC Fantasia</small></div>
+    <span id="net" class="net"></span>
+  </div>
+  <nav id="days" class="days" aria-label="روزها"></nav>
+</header>
+
+<main>
+  <section id="v-day" class="view"></section>
+  <section id="v-map" class="view mapview" hidden>
+    <div class="mapbar" id="mapbar"></div>
+    <div id="map" dir="ltr"></div>
+    <div class="mapfab">
+      <button id="locate" title="موقعیت من">📍</button>
+      <button id="fitall" title="همهٔ نقاط">🗺</button>
+    </div>
+  </section>
+  <section id="v-ret" class="view"></section>
+  <section id="v-saved" class="view"></section>
+  <section id="v-isl" class="view"></section>
+  <section id="v-more" class="view"></section>
+</main>
+
+<div id="sheet" class="sheet" hidden><div class="sheet-in"><button class="x" id="sheet-x">✕</button><div id="sheet-body"></div></div></div>
+<div id="toast" class="toast" hidden></div>
+
+<nav id="tabs" class="tabs">
+  <button data-v="day" class="on"><i>📅</i>برنامه</button>
+  <button data-v="map"><i>🗺</i>نقشه</button>
+  <button data-v="isl"><i>🏝</i>جزیره‌ها</button>
+  <button data-v="ret"><i>⛴</i>بازگشت</button>
+  <button data-v="saved"><i>⭐</i>ذخیره‌ها</button>
+  <button data-v="more"><i>☰</i>بیشتر</button>
+</nav>
+
+<script src="vendor/leaflet.js"></script>
+<script src="maps.js"></script>
+<script src="data.js"></script>
+<script src="islands.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
