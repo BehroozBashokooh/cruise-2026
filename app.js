@@ -121,6 +121,90 @@ function renderDays() {
   const on = $('#days button.on'); on && on.scrollIntoView({ inline: 'center', block: 'nearest' });
 }
 
+/* ---------- WEATHER (Open-Meteo, cached for offline) ---------- */
+const WXKEY = 'wx2';
+let wx = store.get(WXKEY, null);       // {t, pts:{key:{time:[],...}}}
+let wxBusy = false;
+function wxPoints() {
+  const pts = [];
+  for (const d of DAYS) {
+    if (!d.port || d.embark || d.last || d.sea) continue;
+    pts.push([d.id + 'p', d.port.lat, d.port.lon]);
+    if (d.hp) pts.push([d.id + 'h', d.hp.lat, d.hp.lon]);
+  }
+  return pts;
+}
+async function fetchWx(force) {
+  if (wxBusy || !navigator.onLine) return;
+  if (!force && wx && Date.now() - wx.t < 2 * 3600e3) return;
+  wxBusy = true;
+  try {
+    const P = wxPoints();
+    const u = 'https://api.open-meteo.com/v1/forecast?latitude=' + P.map(x => x[1]).join(',') + '&longitude=' + P.map(x => x[2]).join(',') +
+      '&hourly=temperature_2m,precipitation_probability,precipitation,wind_speed_10m,wind_gusts_10m,cloud_cover,weather_code&forecast_days=16&timezone=GMT';
+    const r = await fetch(u); if (!r.ok) throw new Error(r.status);
+    let j = await r.json(); if (!Array.isArray(j)) j = [j];
+    const pts = {}; P.forEach((x, i) => { if (j[i] && j[i].hourly) pts[x[0]] = j[i].hourly; });
+    wx = { t: Date.now(), pts }; store.set(WXKEY, wx);
+    if (view === 'day' || view === 'more') render();
+  } catch (e) { /* stay with cache */ } finally { wxBusy = false; }
+}
+const WXI = c => c === 0 ? '☀️' : c <= 2 ? '🌤' : c === 3 ? '☁️' : c <= 48 ? '🌫' : c <= 57 ? '🌦' : c <= 67 ? '🌧' : c <= 77 ? '🌨' : c <= 82 ? '🌦' : '⛈';
+function wxSummary(d) {
+  if (!wx || !wx.pts || !wx.pts[d.id + 'p']) return null;
+  const H = wx.pts[d.id + 'p'];
+  const h0 = d.arr ? +d.arr.slice(0, 2) : 9, h1 = d.dep ? Math.min(+d.dep.slice(0, 2), 21) : 18;
+  const idx = H.time.map((t, i) => [t, i]).filter(([t]) => t.startsWith(d.date) && +t.slice(11, 13) >= h0 && +t.slice(11, 13) <= h1).map(x => x[1]);
+  if (!idx.length) return null;
+  const g = k => idx.map(i => H[k][i]).filter(v => v != null);
+  const max = a => a.length ? Math.max(...a) : 0, sum = a => a.reduce((x, y) => x + y, 0), avg = a => a.length ? sum(a) / a.length : 0;
+  const codes = g('weather_code');
+  const S = { tmax: max(g('temperature_2m')), tmin: Math.min(...g('temperature_2m')), pp: max(g('precipitation_probability')), rain: sum(g('precipitation')),
+    gust: max(g('wind_gusts_10m')), wind: max(g('wind_speed_10m')), cloud: avg(g('cloud_cover')), code: max(codes),
+    hours: idx.filter((_, k) => k % 2 === 0).map(i => ({ h: H.time[i].slice(11, 13), t: H.temperature_2m[i], p: H.precipitation_probability[i], c: H.weather_code[i] })) };
+  if (d.hp && wx.pts[d.id + 'h']) {
+    const Hh = wx.pts[d.id + 'h'];
+    const ih = Hh.time.map((t, i) => [t, i]).filter(([t]) => t.startsWith(d.date) && +t.slice(11, 13) >= 8 && +t.slice(11, 13) <= 13).map(x => x[1]);
+    S.hpCloud = avg(ih.map(i => Hh.cloud_cover[i]).filter(v => v != null)); S.hpT = Math.min(...ih.map(i => Hh.temperature_2m[i]));
+  }
+  S.cond = [];
+  if (S.gust >= 50) S.cond.push('wind'); else if (S.gust >= 38) S.windy = true;
+  if ((S.pp >= 60 && S.rain >= 1.5) || S.rain >= 4) S.cond.push('rain'); else if (S.pp >= 35) S.showers = true;
+  if ((S.hpCloud != null && S.hpCloud >= 75) || S.cloud >= 90) S.cond.push('cloud');
+  S.ahead = Math.round((portTime(d, '12:00') - Date.now()) / 864e5);
+  return S;
+}
+function wxCard(d) {
+  if (!d.port || d.embark || d.last || d.sea) return '';
+  const S = wxSummary(d);
+  if (!S) {
+    const days = Math.round((portTime(d, '12:00') - Date.now()) / 864e5);
+    if (days < -1) return '';
+    return `<div class="wx"><b>🌦 پیش‌بینی هوا</b><p class="small" style="margin:4px 0 0">${days > 15 ? 'پیش‌بینی از ۱۶ روز قبل در دسترس است.' : navigator.onLine ? 'در حال دریافت پیش‌بینی…' : 'برای دیدن پیش‌بینی، یک بار با اینترنت اپ را باز کنید.'}</p></div>`;
+  }
+  const adv = [];
+  if (S.cond.includes('wind')) adv.push(['💨', d.wx.wind]);
+  if (S.cond.includes('rain')) adv.push(['☔', d.wx.rain]);
+  if (S.cond.includes('cloud') && d.wx.cloud) adv.push(['☁️', d.wx.cloud]);
+  if (!adv.length) adv.push(['👍', d.wx.good]);
+  if (S.showers && !S.cond.includes('rain')) adv.push(['🌂', 'احتمال رگبار کوتاه هست؛ یک بارانی سبک یا چتر کوچک بردارید.']);
+  if (S.windy && !S.cond.includes('wind')) adv.push(['🍃', 'باد نسبتاً تند است؛ یک لایهٔ بادگیر همراه داشته باشید.']);
+  if (S.tmax < 18 || (S.hpT != null && S.hpT < 12)) adv.push(['🧥', `هوا خنک است${S.hpT != null ? ` (در ${d.hp.name} حدود ${fa(Math.round(S.hpT))}°)` : ''}؛ لباس گرم بیاورید.`]);
+  const age = Math.round((Date.now() - wx.t) / 60000);
+  return `<div class="wx">
+    <div class="wx-h"><span class="wx-i">${WXI(S.code)}</span><div><b>هوای ${esc(d.islandFa)} · ${esc(d.dow)}</b>
+      <div class="wx-n">${fa(Math.round(S.tmax))}° <small>/ ${fa(Math.round(S.tmin))}°</small> · 💨 ${fa(Math.round(S.gust))} <small>کیلومتر بر ساعت</small> · ☔ ${fa(Math.round(S.pp))}٪</div></div></div>
+    <div class="wx-hours">${S.hours.map(h => `<div>${fa(h.h)}<br>${WXI(h.c)}<br>${fa(Math.round(h.t))}°<br><span>${fa(h.p ?? 0)}٪</span></div>`).join('')}</div>
+    <ul class="wx-a">${adv.map(([i, t]) => `<li>${i} ${esc(t)}</li>`).join('')}</ul>
+    <div class="small">${S.ahead > 3 ? '⚠️ پیش‌بینی برای بیش از ۳ روز بعد دقیق نیست؛ شب قبل دوباره نگاه کنید. ' : ''}ساعت‌های بندر (${fa(d.arr || '')}–${fa(d.dep || '')}) · منبع: Open-Meteo · به‌روزشده ${age < 60 ? fa(age) + ' دقیقه' : fa(Math.round(age / 60)) + ' ساعت'} پیش</div>
+  </div>`;
+}
+function wxBadge(pl, d) {
+  const S = d.wx && wxSummary(d); if (!S || !S.cond.length) return '';
+  const bad = (pl.wx || []).some(c => S.cond.includes(c));
+  return bad ? '<span class="wxb bad">⚠️ با هوای پیش‌بینی‌شده توصیه نمی‌شود</span>' : '<span class="wxb ok">✓ با این هوا مناسب</span>';
+}
+
 /* ---------- DAY view ---------- */
 let catFilter = 'all';
 function statusLine(d) {
@@ -163,7 +247,7 @@ function planCard(pl, d, idx) {
   const mode = pl.tier === 'easy' ? 'walking' : 'driving';
   const route0 = d.port ? [...pts[0], d.port] : pts[0];
   return `<details class="plan" style="--c:${T.c}" ${idx === 1 && !d.sea ? 'open' : ''}>
-    <summary><div class="tier">${T.i} ${T.fa}</div><h3>${esc(pl.title)}</h3>
+    <summary><div class="tier">${T.i} ${T.fa} ${wxBadge(pl, d)}</div><h3>${esc(pl.title)}</h3>
       <div class="meta"><span>⏱ ${esc(pl.time)}</span><span>💶 ${esc(pl.cost)}</span><span>${EFF[pl.effort] || ''}</span></div></summary>
     <div class="body"><p class="sum">${esc(pl.summary)}</p>
       <ol class="steps">${pl.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>
@@ -188,19 +272,21 @@ function renderDay() {
     <div class="chips">
       ${arr ? `<span class="chip">⚓ رسیدن <b>${hm(arr)}</b></span>` : ''}
       ${dep ? `<span class="chip">🚢 حرکت <b>${hm(dep)}</b></span>` : ''}
-      ${aa ? `<span class="chip">⏰ all aboard <b>${hm(aa)}</b></span>` : ''}
+      ${aa ? `<span class="chip">⏰ ${d.embark ? 'آخرین چک‌این حدود' : 'all aboard'} <b>${hm(aa)}</b></span>` : ''}
     </div>
     ${statusLine(d)}
   </div>
+  ${wxCard(d)}
   ${islTeaser(d)}
   <p style="margin:12px 4px 0">${esc(d.intro)}</p>
   <ul class="notes">${d.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>
+  ${d.checklist ? `<h2 class="sec">✅ عصر اول در کشتی</h2><ol class="check">${d.checklist.map(c => `<li>${esc(c)}</li>`).join('')}</ol>` : ''}
   ${d.plans.length ? `<h2 class="sec">سه پیشنهاد برای امروز <small>هر کس هر کدام را که دوست دارد</small></h2>${d.plans.map((p, i) => planCard(p, d, i)).join('')}` : ''}
   ${d.places.length || mine.length ? `<h2 class="sec">جاها <small>${fa(d.places.length)} مکان</small></h2>
   <div class="filters">${[['all', 'همه'], ['see', '👁 دیدنی'], ['eat', '🍽 خوراک'], ['vibe', '✨ حال‌وهوا'], ['star', '⭐ ذخیره‌شده']].map(([k, t]) => `<button data-f="${k}" class="${catFilter === k ? 'on' : ''}">${t}</button>`).join('')}</div>
   ${list.map(p => placeCard(p, d, d.places.indexOf(p) + 1)).join('') || '<div class="empty">موردی نیست</div>'}
   ${mine.length ? `<h2 class="sec">📌 اضافه‌شده توسط شما</h2>${mine.map(p => placeCard(p, d)).join('')}` : ''}` : ''}
-  ${d.last ? '' : `<div class="btns" style="margin-top:16px"><button class="btn or" data-go="ret">⛴ تنظیم هشدار بازگشت</button><button class="btn alt" data-go="more">📊 نظرسنجی برای گروه</button></div>`}`;
+  ${d.last || d.embark ? '' : `<div class="btns" style="margin-top:16px"><button class="btn or" data-go="ret">⛴ تنظیم هشدار بازگشت</button><button class="btn alt" data-go="more">📊 نظرسنجی برای گروه</button></div>`}`;
   bindCommon($('#v-day'));
   $$('#v-day .filters button').forEach(b => b.onclick = () => { catFilter = b.dataset.f; renderDay(); });
 }
@@ -227,7 +313,8 @@ function initMap() {
   // offline base: island outlines
   const land = [];
   for (const k in MAPS) for (const r of MAPS[k].rings) land.push(smoothRing(r, MAPS[k].smooth).map(([x, y]) => [y, x]));
-  L.polygon(land, { color: '#b9a07a', weight: 1.5, fillColor: '#efe6d2', fillOpacity: 1, interactive: false }).addTo(map);
+  map.createPane('land'); map.getPane('land').style.zIndex = 150;   // below tiles (200): only visible where no tile is loaded/cached
+  L.polygon(land, { pane: 'land', color: '#b9a07a', weight: 1.5, fillColor: '#efe6d2', fillOpacity: 1, interactive: false }).addTo(map);
   tileLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, crossOrigin: true, attribution: '© OpenStreetMap' }).addTo(map);
   layers = L.layerGroup().addTo(map);
   $('#locate').onclick = () => locate(m => { drawMe(); map.setView([m.lat, m.lon], Math.max(map.getZoom(), 15)); });
@@ -323,8 +410,8 @@ function computeReturn(d, distKm) {
 function renderRet() {
   const d = day();
   const el = $('#v-ret');
-  if (d.sea || !d.allAboard) {
-    el.innerHTML = `<div class="hero"><h1><small>${esc(d.dow)} ${dateFa(d)}</small>${d.sea ? 'روز دریا' : 'پیاده شدن'}</h1><p>${d.sea ? 'امروز در دریا هستیم؛ هشدار بازگشت لازم نیست.' : 'امروز سفر تمام می‌شود. نکته‌های پیاده شدن را در صفحهٔ برنامه ببینید.'}</p></div>`;
+  if (d.sea || !d.allAboard || d.embark) {
+    el.innerHTML = `<div class="hero"><h1><small>${esc(d.dow)} ${dateFa(d)}</small>${d.sea ? 'روز دریا' : d.embark ? 'سوار شدن' : 'پیاده شدن'}</h1><p>${d.sea ? 'امروز در دریا هستیم؛ هشدار بازگشت لازم نیست.' : d.embark ? 'امروز فقط سوار کشتی می‌شویم؛ آخرین زمان چک‌این را روی بلیت یا اپ MSC ببینید.' : 'امروز سفر تمام می‌شود. نکته‌های پیاده شدن را در صفحهٔ برنامه ببینید.'}</p></div>`;
     return;
   }
   const aaT = portTime(d, allAboard(d)), dep = portTime(d, d.dep);
@@ -540,10 +627,16 @@ function pollText(d) {
   const L = [1, 2, 3, 4].map(n => `▫️ گزینهٔ ${n}:`);
   const lines = [`🗳 برنامهٔ فردا · ${d.dow} ${dateFa(d)} · ${d.islandFa}`,
     d.arr ? `⚓ کشتی ${hm(portTime(d, d.arr))} تا ${hm(portTime(d, d.dep))} · ⏰ all aboard ${hm(portTime(d, allAboard(d)))}` : `🚢 حرکت کشتی ${hm(portTime(d, d.dep))} · آخرین چک‌این حدود ${hm(portTime(d, allAboard(d)))}`, '',
-    ...d.plans.map((p, i) => `${L[i]} ${TIER[p.tier].i} ${p.title}\n    ⏱ ${p.time} · 💶 ${p.cost} · ${EFF[p.effort]}`),
+    ...pollWx(d),
+    ...d.plans.map((p, i) => `${L[i]} ${TIER[p.tier].i} ${p.title}\n    ⏱ ${p.time} · 💶 ${p.cost} · ${EFF[p.effort]}${wxBadge(p, d).includes('bad') ? '\n    ⚠️ با هوای پیش‌بینی‌شده توصیه نمی‌شود' : ''}`),
     `${L[d.plans.length]} 🛳 می‌مانم روی کشتی`, '',
     'لطفاً با عدد گزینه جواب بدهید 🙏'];
   return fa(lines.join('\n')) + `\nجزئیات و نقشه در جزیره‌گرد: ${APP_URL}`;
+}
+function pollWx(d) {
+  const S = d.wx && wxSummary(d); if (!S) return [];
+  const a = S.cond.includes('wind') ? d.wx.wind : S.cond.includes('rain') ? d.wx.rain : S.cond.includes('cloud') && d.wx.cloud ? d.wx.cloud : d.wx.good;
+  return [`${WXI(S.code)} هوا: ${Math.round(S.tmax)}° · باد تا ${Math.round(S.gust)} کیلومتر بر ساعت · احتمال باران ${Math.round(S.pp)}٪`, `💡 ${a}`, ''];
 }
 function renderMore() {
   const t = todayISO();
@@ -601,14 +694,14 @@ function render() {
   ({ day: renderDay, map: renderMap, ret: renderRet, saved: renderSaved, more: renderMore, isl: renderIsl })[view]();
 }
 function net() { const n = $('#net'); n.textContent = navigator.onLine ? 'آنلاین' : 'آفلاین'; n.classList.toggle('off', !navigator.onLine); }
-addEventListener('online', net); addEventListener('offline', net);
+addEventListener('online', () => { net(); fetchWx(); }); addEventListener('offline', net);
 addEventListener('hashchange', handleHash);
 
 /* periodic refresh of countdowns */
 setInterval(() => { if (view === 'day' || view === 'ret') { const y = scrollY; render(); scrollTo(0, y); } }, 60000);
 
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
-net(); restoreInApp(); render(); handleHash();
+net(); restoreInApp(); render(); handleHash(); fetchWx();
 locate(() => { if (view === 'day') renderDay(); }, true);
 window.JG = { DAYS, computeReturn, parseLatLon, b64e, b64d, pollText, show };   // for testing
 })();

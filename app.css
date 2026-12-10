@@ -160,3 +160,20 @@ figure.noimg{background:linear-gradient(135deg,#8ecae6,#219ebc);min-height:60px;
 .tabs button{font-size:11px}
 .rating .rt{display:block}
 .rating .small{font-size:11px}
+
+.wx{background:linear-gradient(135deg,#e8f4fb,#fff);border:1px solid #cfe6f3;border-radius:16px;padding:12px 14px;margin-top:10px}
+.wx-h{display:flex;gap:10px;align-items:center}
+.wx-i{font-size:40px;line-height:1}
+.wx-n{font-size:20px;font-weight:800;color:var(--navy)}
+.wx-n small{font-size:14px;color:var(--mute);font-weight:400}
+.wx-hours{display:flex;gap:4px;overflow-x:auto;margin:8px 0;padding-bottom:2px}
+.wx-hours div{flex:0 0 auto;min-width:46px;text-align:center;background:#fff;border-radius:10px;padding:4px 2px;font-size:12px;line-height:1.5}
+.wx-hours span{color:#1e6fa8}
+.wx-a{list-style:none;margin:6px 0;padding:0}
+.wx-a li{margin:4px 0;font-size:14px}
+.wxb{font-size:11px;border-radius:10px;padding:1px 8px;margin-right:6px;white-space:nowrap}
+.wxb.bad{background:#fdecea;color:#a4161a}
+.wxb.ok{background:#e6f4ea;color:#1e7b34}
+.check{margin:0;padding:0 22px 0 0}
+.check li{background:#fff;border-radius:12px;padding:8px 10px;margin:6px 0;font-size:15px}
+.steps,.check{list-style-type:persian}
