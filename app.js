@@ -116,7 +116,7 @@ let view = 'day';
 function day() { return DAYS[cur]; }
 function renderDays() {
   const t = todayISO();
-  $('#days').innerHTML = DAYS.map((d, i) => `<button data-i="${i}" class="${i === cur ? 'on' : ''} ${d.date === t ? 'today' : ''}">${fa('روز ' + d.n)}<small>${esc(d.sea ? 'دریا' : d.islandFa)}</small></button>`).join('');
+  $('#days').innerHTML = DAYS.map((d, i) => `<button data-i="${i}" class="${i === cur ? 'on' : ''} ${d.date === t ? 'today' : ''}">${fa('روز ' + d.n)}<small>${esc(d.sea ? 'دریا' : d.embark ? 'سوار شدن' : d.last ? 'برگشت' : d.islandFa)}</small></button>`).join('');
   $$('#days button').forEach(b => b.onclick = () => { cur = +b.dataset.i; store.set('day', cur); planSel = 'all'; render(); });
   const on = $('#days button.on'); on && on.scrollIntoView({ inline: 'center', block: 'nearest' });
 }
@@ -344,10 +344,10 @@ function renderDay() {
     ${statusLine(d)}
   </div>
   ${wxCard(d)}
-  ${islTeaser(d)}
+  ${d.embark || d.last ? '' : islTeaser(d)}
   <p style="margin:12px 4px 0">${esc(d.intro)}</p>
   <ul class="notes">${d.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>
-  ${d.checklist ? `<h2 class="sec">✅ عصر اول در کشتی</h2><ol class="check">${d.checklist.map(c => `<li>${esc(c)}</li>`).join('')}</ol>` : ''}
+  ${d.checklist ? `<h2 class="sec">✅ ${d.last ? 'صبح آخر' : 'عصر اول در کشتی'}</h2><ol class="check">${d.checklist.map(c => `<li>${esc(c)}</li>`).join('')}</ol>` : ''}
   ${d.plans.length ? `<h2 class="sec">سه پیشنهاد برای امروز <small>هر کس هر کدام را که دوست دارد</small></h2>${d.plans.map((p, i) => planCard(p, d, i)).join('')}` : ''}
   ${d.places.length || mine.length ? `<h2 class="sec">جاها <small>${fa(d.places.length)} مکان</small></h2>
   <div class="filters">${[['all', 'همه'], ['see', '👁 دیدنی'], ['eat', '🍽 خوراک'], ['vibe', '✨ حال‌وهوا'], ['star', '⭐ ذخیره‌شده']].map(([k, t]) => `<button data-f="${k}" class="${catFilter === k ? 'on' : ''}">${t}</button>`).join('')}</div>
@@ -416,7 +416,7 @@ function renderMap() {
   initMap();
   const d = day();
   const bar = [['all', 'همهٔ جاها', '#0b2545'], ...d.plans.map(p => [p.tier, TIER[p.tier].i + ' ' + TIER[p.tier].fa, TIER[p.tier].hex])];
-  $('#mapbar').innerHTML = d.map ? bar.map(([k, t, c]) => `<button data-k="${k}" class="${planSel === k ? 'on' : ''}" style="--c:${c}">${t}</button>`).join('') : '<span class="small">امروز در دریا هستیم؛ نقشه‌ای برای امروز نیست.</span>';
+  $('#mapbar').innerHTML = d.map && d.plans.length ? bar.map(([k, t, c]) => `<button data-k="${k}" class="${planSel === k ? 'on' : ''}" style="--c:${c}">${t}</button>`).join('') : (d.sea ? '<span class="small">امروز در دریا هستیم؛ نقشه‌ای برای امروز نیست.</span>' : '<span class="small">امروز برنامهٔ گشت نداریم؛ محل کشتی روی نقشه است.</span>');
   $$('#mapbar button').forEach(b => b.onclick = () => { planSel = b.dataset.k; renderMap(); });
   layers.clearLayers();
   if (!d.map) { map.setView([28.6, -15.5], 7); return; }
@@ -426,6 +426,7 @@ function renderMap() {
   const allLegs = d.plans.flatMap(p => planLegs(p, d));
   if (navigator.onLine) queueRoutes(allLegs, () => { if (view === 'map' && day() === d) drawRoutes(d.plans.find(p => p.tier === planSel), d); });
   drawRoutes(plan, d);
+  $('#legend').hidden = !d.plans.length;
   $('#legend').innerHTML = plan ? `<span><i class="lg d"></i>ماشین/تاکسی</span><span><i class="lg w"></i>پیاده</span><span><i class="lg c"></i>تله‌کابین</span><span><i class="lg t"></i>شن یا مسیر خاکی</span>` : '<span class="small">برای دیدن مسیر، یکی از برنامه‌ها را بالای نقشه انتخاب کنید.</span>';
   d.places.forEach((p, i) => {
     const m = L.marker([p.lat, p.lon], { icon: pinIcon(CATHEX[p.cat], fa(i + 1), !inPlan.has(p.id)), zIndexOffset: inPlan.has(p.id) ? 500 : 0 }).addTo(layers);
