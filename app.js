@@ -58,7 +58,7 @@ function travelMin(d, mode, day) {
   if (mode === 'walk' && day.map === 'madeira') f = 1.55;   // Funchal hills
   return d * f / M.v * 60 + M.extra;
 }
-const autoMode = d => d < 1.8 ? 'walk' : 'taxi';
+const autoMode = d => d < 2.0 ? 'walk' : 'taxi';
 let me = null;   // {lat, lon, acc, t}
 let watchId = null;
 function locate(cb, quiet) {
@@ -119,6 +119,71 @@ function renderDays() {
   $('#days').innerHTML = DAYS.map((d, i) => `<button data-i="${i}" class="${i === cur ? 'on' : ''} ${d.date === t ? 'today' : ''}">${fa('روز ' + d.n)}<small>${esc(d.sea ? 'دریا' : d.islandFa)}</small></button>`).join('');
   $$('#days button').forEach(b => b.onclick = () => { cur = +b.dataset.i; store.set('day', cur); planSel = 'all'; render(); });
   const on = $('#days button.on'); on && on.scrollIntoView({ inline: 'center', block: 'nearest' });
+}
+
+/* ---------- FOOTWEAR ---------- */
+const SHOES = {
+  sand: ['🩴', 'شن: صندل یا کفش سبک؛ کفش ورزشی پر از شن می‌شود'],
+  grip: ['👟', 'کفش بسته با کف آج‌دار؛ پله، سنگ یا شیب لیز'],
+  hike: ['🥾', 'کفش پیاده‌روی و لباس گرم؛ مسیر خاکی یا سنگی'],
+};
+const shoeLine = p => p.shoes && SHOES[p.shoes] ? `<div class="shoe">${SHOES[p.shoes][0]} ${SHOES[p.shoes][1]}</div>` : '';
+
+/* ---------- ROUTES (OSRM on routing.openstreetmap.de, cached for offline) ---------- */
+const MODE = { w: { fa: 'پیاده', i: '🚶' }, d: { fa: 'ماشین/تاکسی', i: '🚕' }, c: { fa: 'تله‌کابین', i: '🚡' }, t: { fa: 'شن یا مسیر خاکی', i: '🥾' } };
+let RT = store.get('rt', {});
+const rtKey = (m, a, b) => m + ':' + [a.lat, a.lon, b.lat, b.lon].map(x => (+x).toFixed(4)).join(',');
+function parsePath(str, d) {
+  const t = str.split(/\s+/), legs = [];
+  const pt = id => id === 'port' ? d.port : placeById(id)[0];
+  for (let i = 0; i + 2 < t.length; i += 2) { const a = pt(t[i]), b = pt(t[i + 2]); if (a && b && (a.lat !== b.lat || a.lon !== b.lon)) legs.push({ a, b, m: t[i + 1] }); }
+  return legs;
+}
+const rtQueue = []; let rtRunning = false;
+function needRoute(l) { return (l.m === 'w' || l.m === 'd') && !RT[rtKey(l.m, l.a, l.b)]; }
+function queueRoutes(legs, onDone) {
+  legs.filter(needRoute).forEach(l => { if (!rtQueue.some(q => rtKey(q.m, q.a, q.b) === rtKey(l.m, l.a, l.b))) rtQueue.push(l); });
+  if (!rtRunning) runRoutes(onDone);
+}
+async function runRoutes(onDone) {
+  if (!navigator.onLine) return;
+  rtRunning = true; let got = 0;
+  while (rtQueue.length) {
+    const l = rtQueue.shift();
+    const prof = l.m === 'w' ? 'foot' : 'car';
+    try {
+      const r = await fetch(`https://routing.openstreetmap.de/routed-${prof}/route/v1/driving/${l.a.lon},${l.a.lat};${l.b.lon},${l.b.lat}?overview=full&geometries=geojson`);
+      if (r.ok) {
+        const j = await r.json(), R = j.routes && j.routes[0];
+        if (R) {
+          let c = R.geometry.coordinates; const step = Math.max(1, Math.ceil(c.length / 250));
+          c = c.filter((_, i) => i % step === 0 || i === c.length - 1).map(([x, y]) => [+y.toFixed(5), +x.toFixed(5)]);
+          RT[rtKey(l.m, l.a, l.b)] = { c, km: R.distance / 1000, min: R.duration / 60 }; got++;
+          if (got % 4 === 0) store.set('rt', RT);
+        }
+      }
+    } catch (e) { break; }
+    await new Promise(r => setTimeout(r, 350));   // be gentle with the free service
+  }
+  store.set('rt', RT); rtRunning = false;
+  if (got && onDone) onDone();
+}
+function legKm(l) { const r = RT[rtKey(l.m, l.a, l.b)]; return r ? r.km : km(l.a, l.b) * (l.m === 'd' ? 1.35 : l.m === 'w' ? 1.3 : 1); }
+function planLegs(pl, d) { return (pl.paths || []).flatMap(p => parsePath(p, d)); }
+function planTravel(pl, d) {
+  if (!pl.paths) return '';
+  const legs = parsePath(pl.paths[0], d), sum = { w: 0, d: 0, c: 0, t: 0 };
+  legs.forEach(l => sum[l.m] += legKm(l));
+  const fmt = v => fa(v < 10 ? v.toFixed(1).replace('.', '٫') : Math.round(v));
+  const parts = [];
+  if (sum.w + sum.t > 0.05) parts.push(`🚶 حدود ${fmt(sum.w + sum.t)} کیلومتر پیاده`);
+  if (sum.d > 0.05) parts.push(`🚕 حدود ${fmt(sum.d)} کیلومتر با ماشین`);
+  if (sum.c) parts.push('🚡 تله‌کابین');
+  return parts.length ? `<div class="trans">🧭 ${parts.join(' · ')}${pl.paths.length > 1 ? ' (مسیر اول)' : ''}</div>` : '';
+}
+function planShoes(pl) {
+  const ks = [...new Set(pl.places.map(id => (placeById(id)[0] || {}).shoes).filter(Boolean))];
+  return ks.length ? `<div class="shoe">${ks.map(k => SHOES[k][0] + ' ' + SHOES[k][1]).join('<br>')}</div>` : '';
 }
 
 /* ---------- WEATHER (Open-Meteo, cached for offline) ---------- */
@@ -229,6 +294,7 @@ function placeCard(p, d, n) {
       <div class="cat">${c.fa}${p.effort ? ' · ' + EFF[p.effort] : ''}</div>
       <p>${esc(p.desc || p.note || '')}</p>
       ${dist ? `<div class="dist">${dist}</div>` : ''}
+      ${shoeLine(p)}
       ${ratingHtml(p)}
       ${p.src ? `<div class="srcs">📚 ${p.src.map(([t, u]) => /^https:\/\//.test(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(t)}</a>` : '').join(' · ')}</div>` : ''}</div>
     <div class="btns">
@@ -252,6 +318,7 @@ function planCard(pl, d, idx) {
     <div class="body"><p class="sum">${esc(pl.summary)}</p>
       <ol class="steps">${pl.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>
       ${pl.transport && pl.transport !== '—' ? `<div class="trans">🚏 ${esc(pl.transport)}</div>` : ''}
+      ${planTravel(pl, d)}${planShoes(pl)}
       ${pts[0].length ? `<div class="btns">
         <button class="btn" data-plan="${pl.tier}">🗺 نمایش روی نقشه</button>
         <a class="btn alt" href="${gmapDir(route0, mode)}" target="_blank" rel="noopener">مسیر در Google Maps</a>
@@ -350,13 +417,10 @@ function renderMap() {
   const plan = d.plans.find(p => p.tier === planSel);
   const inPlan = new Set(plan ? plan.places : d.places.map(p => p.id));
   // routes
-  if (plan) {
-    const routes = plan.routes || [plan.places];
-    routes.forEach((r, ri) => {
-      const pts = [d.port, ...r.map(id => placeById(id)[0]), d.port].filter(Boolean).map(p => [p.lat, p.lon]);
-      L.polyline(pts, { color: TIER[plan.tier].hex, weight: 5, opacity: .85, dashArray: ri ? '10 8' : null }).addTo(layers);
-    });
-  }
+  const allLegs = d.plans.flatMap(p => planLegs(p, d));
+  if (navigator.onLine) queueRoutes(allLegs, () => { if (view === 'map' && day() === d) drawRoutes(d.plans.find(p => p.tier === planSel), d); });
+  drawRoutes(plan, d);
+  $('#legend').innerHTML = plan ? `<span><i class="lg d"></i>ماشین/تاکسی</span><span><i class="lg w"></i>پیاده</span><span><i class="lg c"></i>تله‌کابین</span><span><i class="lg t"></i>شن یا مسیر خاکی</span>` : '<span class="small">برای دیدن مسیر، یکی از برنامه‌ها را بالای نقشه انتخاب کنید.</span>';
   d.places.forEach((p, i) => {
     const m = L.marker([p.lat, p.lon], { icon: pinIcon(CATHEX[p.cat], fa(i + 1), !inPlan.has(p.id)), zIndexOffset: inPlan.has(p.id) ? 500 : 0 }).addTo(layers);
     m.bindPopup(popupHtml(p, d), { maxWidth: 260 });
@@ -375,6 +439,31 @@ function renderMap() {
     }
     fitDay(plan);
   }, 60);
+}
+let routeLayer;
+function drawRoutes(plan, d) {
+  if (routeLayer) routeLayer.remove();
+  routeLayer = L.layerGroup().addTo(map);
+  if (!plan || !plan.paths) return;
+  const col = TIER[plan.tier].hex;
+  plan.paths.forEach((p, ri) => parsePath(p, d).forEach(l => {
+    const r = RT[rtKey(l.m, l.a, l.b)];
+    const pts = r ? r.c : [[l.a.lat, l.a.lon], [l.b.lat, l.b.lon]];
+    const approx = !r && (l.m === 'w' || l.m === 'd');
+    const op = ri ? .55 : .9;
+    if (l.m === 'd') {
+      L.polyline(pts, { color: '#ffffff', weight: 8, opacity: op, interactive: false }).addTo(routeLayer);
+      L.polyline(pts, { color: col, weight: 5, opacity: op, dashArray: approx ? '6 8' : null }).addTo(routeLayer);
+    } else if (l.m === 'w') {
+      L.polyline(pts, { color: col, weight: 6, opacity: op, dashArray: approx ? '1 12' : '1 9', lineCap: 'round' }).addTo(routeLayer);
+    } else if (l.m === 'c') {
+      L.polyline(pts, { color: '#5e35b1', weight: 4, opacity: op, dashArray: '12 8' }).addTo(routeLayer);
+      const mid = [(l.a.lat + l.b.lat) / 2, (l.a.lon + l.b.lon) / 2];
+      L.marker(mid, { icon: L.divIcon({ className: '', html: '<div class="legico">🚡</div>', iconSize: [26, 26], iconAnchor: [13, 13] }), interactive: false }).addTo(routeLayer);
+    } else {
+      L.polyline(pts, { color: '#a0522d', weight: 5, opacity: op, dashArray: '2 7', lineCap: 'round' }).addTo(routeLayer);
+    }
+  }));
 }
 function fitDay(plan) {
   const d = day(); if (!d.map) return;
@@ -398,14 +487,37 @@ document.addEventListener('click', e => {
 
 /* ---------- RETURN view ---------- */
 let retCalc = null;
-function computeReturn(d, distKm) {
-  const mode = settings.mode === 'auto' ? autoMode(distKm) : settings.mode;
-  const tmin = travelMin(distKm, mode, d);
+async function routeTo(from, to, prof) {
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 8000);
+  try {
+    const r = await fetch(`https://routing.openstreetmap.de/routed-${prof}/route/v1/driving/${from.lon},${from.lat};${to.lon},${to.lat}?overview=false`, { signal: ctl.signal });
+    if (!r.ok) return null; const j = await r.json(); const R = j.routes && j.routes[0];
+    return R ? { km: R.distance / 1000, min: R.duration / 60 } : null;
+  } catch (e) { return null; } finally { clearTimeout(t); }
+}
+async function routedReturn(d, pos) {
+  if (!navigator.onLine) return null;
+  const [w, c] = await Promise.all([routeTo(pos, d.port, 'foot'), routeTo(pos, d.port, 'car')]);
+  return w || c ? { w, c } : null;
+}
+function routedMin(rt, mode, d) {
+  if (!rt) return null;
+  if (mode === 'walk') return rt.w ? rt.w.min * (d.map === 'madeira' ? 1.3 : 1.1) : null;   // hills and crowds
+  if (!rt.c) return null;
+  const drive = rt.c.min * 1.25;                                                       // town traffic
+  return mode === 'taxi' ? drive + 10 : mode === 'car' ? drive + 15 : drive * 1.4 + 20;
+}
+function computeReturn(d, distKm, rt) {
+  const roadKm = rt ? (rt.w || rt.c).km : null;
+  const mode = settings.mode === 'auto' ? autoMode(rt && rt.w ? rt.w.km : distKm * 1.3 > 2.3 ? 99 : distKm) : settings.mode;
+  const tmin = routedMin(rt, mode, d) ?? travelMin(distKm, mode, d);
   const aa = portTime(d, allAboard(d));
   const leave = new Date(aa - (settings.buffer + tmin) * 60000);
   leave.setUTCMinutes(Math.floor(leave.getUTCMinutes() / 5) * 5, 0, 0);
   const alarm = new Date(leave - 15 * 60000);
-  return { mode, tmin, aa, leave, alarm, distKm };
+  const alt = mode === 'walk' ? ['taxi', routedMin(rt, 'taxi', d) ?? travelMin(distKm, 'taxi', d)] : ['walk', routedMin(rt, 'walk', d) ?? travelMin(distKm, 'walk', d)];
+  return { mode, tmin, aa, leave, alarm, distKm, rt, routed: !!(rt && routedMin(rt, mode, d) != null), alt,
+    showKm: mode === 'walk' ? (rt && rt.w ? rt.w.km : null) : (rt && rt.c ? rt.c.km : null) };
 }
 function renderRet() {
   const d = day();
@@ -434,12 +546,14 @@ function renderRet() {
     <div class="btns">${[['نزدیک کشتی', 1], ['در شهر', 4], ['۱۵ کیلومتر', 15], ['۳۰ کیلومتر', 30], ['۵۰ کیلومتر', 50]].map(([t, k]) => `<button class="btn sm alt" data-km="${k}">${t}</button>`).join('')}</div>
     ${r ? `
     <div class="res">
-      <div><span class="small">فاصله تا کشتی</span><b>${fmtKm(r.distKm)}</b></div>
+      <div><span class="small">${r.showKm != null ? 'مسیر تا کشتی' : 'فاصلهٔ مستقیم تا کشتی'}</span><b>${fmtKm(r.showKm ?? r.distKm)}</b></div>
       <div><span class="small">زمان راه (${MODES[r.mode].icon} ${MODES[r.mode].fa})</span><b>${dur(r.tmin)}</b></div>
       <div class="hot"><span class="small">حرکت به سمت کشتی تا</span><b>${hm(r.leave)}</b></div>
       <div class="hot"><span class="small">زنگ هشدار پیشنهادی</span><b>${hm(r.alarm)}</b></div>
     </div>
+    <p class="small">${r.routed ? '✓ بر اساس مسیر واقعی خیابان‌ها و پیاده‌روها (OpenStreetMap)' : '≈ تقریبی، بر اساس فاصلهٔ مستقیم' + (r.src === 'gps' && !navigator.onLine ? '؛ برای محاسبهٔ دقیق‌تر کمی اینترنت لازم است' : '')}. ${MODES[r.alt[0]].icon} با ${MODES[r.alt[0]].fa}: حدود ${dur(r.alt[1])}.</p>
     ${now > r.leave ? '<div class="warn">⚠️ همین حالا به سمت کشتی حرکت کنید!</div>' : `<p class="small">تا زمان حرکت: ${dur((r.leave - now) / 60000)}${r.src === 'gps' ? ' · بر اساس موقعیت ساعت ' + hm(new Date(r.at)) : ''}</p>`}
+    <div class="btns"><a class="btn sm alt" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${d.port.lat},${d.port.lon}&travelmode=${r.mode === 'walk' ? 'walking' : 'driving'}">مسیر تا کشتی در Google Maps</a><a class="btn sm alt" target="_blank" rel="noopener" href="https://maps.apple.com/?daddr=${d.port.lat},${d.port.lon}&dirflg=${r.mode === 'walk' ? 'w' : 'd'}">Apple Maps</a></div>
     <h3 style="margin-top:12px">🔔 هشدار بگذارید</h3>
     <div class="btns">
       <button class="btn" id="ics">📅 افزودن به تقویم گوشی</button>
@@ -453,10 +567,15 @@ function renderRet() {
   $('#aa').onchange = e => { settings.aa[d.id] = e.target.value; saveAll(); if (retCalc) recalc(); renderRet(); };
   $$('#buf button').forEach(b => b.onclick = () => { settings.buffer = +b.dataset.b; saveAll(); recalc(); renderRet(); });
   $$('#mode button').forEach(b => b.onclick = () => { settings.mode = b.dataset.m; saveAll(); recalc(); renderRet(); });
-  $('#calc').onclick = () => locate(m => {
+  $('#calc').onclick = () => locate(async m => {
     const dist = km(m, d.port);
     if (dist > 150) { toast('شما در این جزیره نیستید؛ فاصلهٔ دستی را انتخاب کنید'); return; }
-    retCalc = Object.assign(computeReturn(d, dist), { day: d.id, src: 'gps', at: Date.now() }); renderRet();
+    retCalc = Object.assign(computeReturn(d, dist), { day: d.id, src: 'gps', at: Date.now(), pos: m }); renderRet();
+    if (navigator.onLine) {
+      toast('در حال محاسبهٔ مسیر واقعی…', 2000);
+      const rt = await routedReturn(d, m);
+      if (rt && retCalc && retCalc.at && retCalc.day === d.id) { retCalc = Object.assign(computeReturn(d, dist, rt), { day: d.id, src: 'gps', at: retCalc.at, pos: m }); renderRet(); }
+    }
   });
   $$('[data-km]').forEach(b => b.onclick = () => { retCalc = Object.assign(computeReturn(d, +b.dataset.km), { day: d.id, src: 'manual' }); renderRet(); });
   if (r) {
@@ -465,7 +584,7 @@ function renderRet() {
     $('#cpy').onclick = () => copy(`⛴ ${d.islandFa}: حرکت به سمت کشتی تا ${hm(r.leave)} · all aboard ${hm(r.aa)}`);
   }
 }
-function recalc() { if (!retCalc) return; const d = DAYS.find(x => x.id === retCalc.day); retCalc = Object.assign(computeReturn(d, retCalc.distKm), { day: d.id, src: retCalc.src, at: retCalc.at }); }
+function recalc() { if (!retCalc) return; const d = DAYS.find(x => x.id === retCalc.day); retCalc = Object.assign(computeReturn(d, retCalc.distKm, retCalc.rt), { day: d.id, src: retCalc.src, at: retCalc.at, pos: retCalc.pos }); }
 function androidAlarm(r) {
   // Android clock intent (port time = UTC; phone should be on local time)
   const loc = new Date(r.alarm.getTime());
@@ -670,6 +789,7 @@ async function warmMaps() {
   for (let i = 0; i < DAYS.length; i++) {
     if (!DAYS[i].map) continue;
     cur = i; planSel = 'all'; renderDays(); renderMap();
+    queueRoutes(DAYS[i].plans.flatMap(p => planLegs(p, DAYS[i])));
     toast(`نقشهٔ ${DAYS[i].islandFa}…`, 1800);
     await new Promise(r => setTimeout(r, 2500));
   }
