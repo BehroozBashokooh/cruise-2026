@@ -902,13 +902,41 @@ addEventListener('hashchange', handleHash);
 /* periodic refresh of countdowns */
 setInterval(() => { if (view === 'day' || view === 'ret') { const y = scrollY; render(); scrollTo(0, y); } }, 60000);
 
+/* ---------- self-updating ----------
+   The app checks GitHub for a new version when it comes back on screen, every 10 minutes while open,
+   and when the connection returns. A new version is applied at a moment that doesn't interrupt:
+   while the app is in the background, when it comes back on screen, or by tapping the banner. */
+let swReg = null, updateReady = false;
+function applyUpdate() {
+  if (window.__jgReloaded) return; window.__jgReloaded = true;
+  try { sessionStorage.setItem('jg.view', view); sessionStorage.setItem('jg.scroll', String(scrollY)); } catch (e) {}
+  location.reload();
+}
+function checkForUpdate() { if (swReg && navigator.onLine) swReg.update().catch(() => {}); }
+function showUpdateBanner() {
+  if ($('#upd')) return;
+  const b = document.createElement('button'); b.id = 'upd'; b.className = 'upd';
+  b.textContent = '🔄 نسخهٔ تازهٔ برنامه آماده است · برای به‌روزرسانی بزنید';
+  b.onclick = applyUpdate; document.body.appendChild(b);
+}
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
   const hadController = !!navigator.serviceWorker.controller;
-  navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => {});
-  // a new version was installed: reload once so everyone sees the latest plans
-  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !window.__jgReloaded) { window.__jgReloaded = true; location.reload(); } });
+  navigator.serviceWorker.register('sw.js').then(r => { swReg = r; r.update().catch(() => {}); }).catch(() => {});
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController) return;                       // first install: nothing to refresh
+    updateReady = true;
+    if (document.visibilityState === 'hidden') applyUpdate(); else showUpdateBanner();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    if (updateReady) applyUpdate(); else checkForUpdate();
+  });
+  addEventListener('online', checkForUpdate);
+  setInterval(checkForUpdate, 10 * 60 * 1000);
 }
+try { const v = sessionStorage.getItem('jg.view'); if (v) { view = v; sessionStorage.removeItem('jg.view'); $$('.view').forEach(x => x.hidden = x.id !== 'v-' + v); $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.v === v)); } } catch (e) {}
 net(); restoreInApp(); render(); handleHash(); fetchWx();
+try { const y = +sessionStorage.getItem('jg.scroll'); if (y) { sessionStorage.removeItem('jg.scroll'); setTimeout(() => scrollTo(0, y), 50); } } catch (e) {}
 locate(() => { if (view === 'day') renderDay(); }, true);
 window.JG = { DAYS, computeReturn, parseLatLon, b64e, b64d, pollText, show };   // for testing
 })();

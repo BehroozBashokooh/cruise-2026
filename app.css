@@ -187,3 +187,4 @@ figure.noimg{background:linear-gradient(135deg,#8ecae6,#219ebc);min-height:60px;
 .legico{font-size:18px;background:#fff;border-radius:50%;width:26px;height:26px;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 3px #0004}
 .shoe{font-size:13px;margin-top:4px;color:#5d4037}
 #map{height:calc(100vh - 256px - var(--safe-b));height:calc(100dvh - 256px - var(--safe-b))}
+.upd{position:fixed;left:12px;right:12px;bottom:calc(76px + var(--safe-b));z-index:1050;border:0;border-radius:14px;background:#ff6b35;color:#fff;font-weight:800;padding:12px;box-shadow:0 4px 14px #0004;font-size:15px}
