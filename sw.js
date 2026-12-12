@@ -1,5 +1,5 @@
 /* جزیره‌گرد service worker: app shell cache-first; map tiles & photos cached as viewed */
-const V = 'jg-2026-12-10j';
+const V = 'jg-2026-12-12a';
 const SHELL = ['./', 'index.html', 'app.css', 'app.js', 'data.js', 'islands.js', 'maps.js', 'manifest.webmanifest',
   'vendor/leaflet.js', 'vendor/leaflet.css', 'vendor/images/marker-icon.png', 'vendor/images/marker-shadow.png', 'vendor/images/layers.png',
   'fonts/vazirmatn-arabic-400-normal.woff2', 'fonts/vazirmatn-arabic-700-normal.woff2', 'fonts/vazirmatn-arabic-800-normal.woff2',

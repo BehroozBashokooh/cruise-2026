@@ -429,6 +429,7 @@ function renderMap() {
   $('#legend').hidden = !d.plans.length;
   $('#legend').innerHTML = plan ? `<span><i class="lg d"></i>ماشین/تاکسی</span><span><i class="lg w"></i>پیاده</span><span><i class="lg c"></i>تله‌کابین</span><span><i class="lg t"></i>شن یا مسیر خاکی</span>` : '<span class="small">برای دیدن مسیر، یکی از برنامه‌ها را بالای نقشه انتخاب کنید.</span>';
   d.places.forEach((p, i) => {
+    if (!isFinite(p.lat) || !isFinite(p.lon)) return;   // listed without a confirmed address: no pin
     const m = L.marker([p.lat, p.lon], { icon: pinIcon(CATHEX[p.cat], fa(i + 1), !inPlan.has(p.id)), zIndexOffset: inPlan.has(p.id) ? 500 : 0 }).addTo(layers);
     m.bindPopup(popupHtml(p, d), { maxWidth: 260 });
     m._pid = p.id;
@@ -475,7 +476,7 @@ function drawRoutes(plan, d) {
 function fitDay(plan) {
   const d = day(); if (!d.map) return;
   const ids = plan ? plan.places : null;
-  const pts = d.places.filter(p => !ids || ids.includes(p.id)).map(p => [p.lat, p.lon]);
+  const pts = d.places.filter(p => (!ids || ids.includes(p.id)) && isFinite(p.lat) && isFinite(p.lon)).map(p => [p.lat, p.lon]);
   if (d.port) pts.push([d.port.lat, d.port.lon]);
   if (pts.length) map.fitBounds(pts, { padding: [36, 36], maxZoom: 15 });
 }
