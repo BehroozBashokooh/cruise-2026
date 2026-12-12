@@ -3,7 +3,7 @@ window.TRIP = {
   name: 'جزیره‌گرد',
   subtitle: 'هفت‌خوانِ قناری',
   ship: 'MSC Fantasia',
-  version: '2026-12-12c',
+  version: '2026-12-12d',
   // all-aboard = departure − 30 min (check the ship's daily programme); buffer = extra safety before all-aboard
   defaultBufferMin: 30,
 };

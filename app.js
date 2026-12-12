@@ -973,15 +973,36 @@ function tool(k, d) {
   ({ taxi: () => openTaxi(d), phr: () => openPhrases(d), sos: () => openSos(d), dl: () => downloadDay(d), meet: () => openMeetEditor(d), back: () => sendBack(d) })[k]();
 }
 
-/* ---------- speech ---------- */
+/* ---------- speech ----------
+   iPhone Safari quirks: speak() right after cancel() is dropped, voices load late, and an utterance
+   that isn't kept referenced can be discarded. If nothing starts, offer Google Translate's speaker. */
+let VOICES = [];
+function loadVoices() { try { VOICES = speechSynthesis.getVoices() || []; } catch (e) {} }
+if ('speechSynthesis' in window) { loadVoices(); try { speechSynthesis.addEventListener('voiceschanged', loadVoices); } catch (e) { speechSynthesis.onvoiceschanged = loadVoices; } }
+function gtSpeak(text, lang) { return `https://translate.google.com/?sl=${lang}&tl=fa&op=translate&text=${encodeURIComponent(text)}`; }
 function say(text, lang) {
-  if (!('speechSynthesis' in window)) { toast('این گوشی خواندن متن را پشتیبانی نمی‌کند'); return; }
+  const fallback = msg => {
+    openSheet(`<h3>🔊 صدا پخش نشد</h3><p>${msg}</p>
+      <ul class="notes"><li>کلید کنار آیفون (Ring/Silent) را روی زنگ بگذارید؛ در حالت بی‌صدا ممکن است صدای این دکمه پخش نشود.</li><li>صدای مدیا را بالا ببرید و دوباره امتحان کنید.</li></ul>
+      <div class="taxicard" style="margin-top:10px"><div class="tc-b" style="font-size:22px">${esc(text)}</div></div>
+      <div class="btns"><button class="btn" id="say-again">🔊 دوباره امتحان</button><a class="btn alt" target="_blank" rel="noopener" href="${gtSpeak(text, lang)}">خواندن در Google Translate</a></div>`);
+    $('#say-again').onclick = () => say(text, lang);
+  };
+  if (!('speechSynthesis' in window) || !window.SpeechSynthesisUtterance) { fallback('این مرورگر خواندن متن را پشتیبانی نمی‌کند.'); return; }
   const code = lang === 'pt' ? 'pt-PT' : 'es-ES';
-  const u = new SpeechSynthesisUtterance(text); u.lang = code; u.rate = 0.85;
-  const vs = speechSynthesis.getVoices();
-  const v = vs.find(x => x.lang === code) || vs.find(x => (x.lang || '').startsWith(lang));
-  if (v) u.voice = v;
-  speechSynthesis.cancel(); speechSynthesis.speak(u);
+  if (!VOICES.length) loadVoices();
+  const v = VOICES.find(x => x.lang === code) || VOICES.find(x => (x.lang || '').replace('_', '-').startsWith(lang));
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = v ? v.lang : code; if (v) u.voice = v; u.rate = 0.9; u.volume = 1;
+  window.__jgUtt = u;                               // keep a reference (Safari may drop it otherwise)
+  let started = false;
+  u.onstart = () => { started = true; };
+  u.onerror = e => { if (!started && e.error !== 'interrupted' && e.error !== 'canceled') fallback('خطای پخش: ' + esc(e.error || '')); };
+  const go = () => { try { speechSynthesis.resume(); } catch (e) {} speechSynthesis.speak(u); };
+  if (speechSynthesis.speaking || speechSynthesis.pending) { speechSynthesis.cancel(); setTimeout(go, 120); }
+  else go();                                         // call speak() directly inside the tap
+  toast('🔊 …', 1200);
+  setTimeout(() => { if (!started && !speechSynthesis.speaking) fallback('گوشی متن را نخواند.'); }, 2500);
 }
 
 /* ---------- taxi card ---------- */
