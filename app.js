@@ -19,7 +19,7 @@ const store = {
 };
 let starred = new Set(store.get('starred', []));
 let custom = store.get('custom', []);           // [{id,name,note,url,lat,lon,day,cat,from}]
-let settings = Object.assign({ buffer: window.TRIP.defaultBufferMin, mode: 'auto', aa: {} }, store.get('settings', {}));
+let settings = Object.assign({ buffer: window.TRIP.defaultBufferMin, mode: 'auto', aa: {}, agent: {}, people: [], me: '' }, store.get('settings', {}));
 const saveAll = () => { store.set('starred', [...starred]); store.set('custom', custom); store.set('settings', settings); };
 
 /* ---------- time (all port times are WET = UTC+0 in December) ---------- */
@@ -139,14 +139,16 @@ function parsePath(str, d) {
   for (let i = 0; i + 2 < t.length; i += 2) { const a = pt(t[i]), b = pt(t[i + 2]); if (a && b && (a.lat !== b.lat || a.lon !== b.lon)) legs.push({ a, b, m: t[i + 1] }); }
   return legs;
 }
-const rtQueue = []; let rtRunning = false;
+const rtQueue = []; let rtRunning = false, rtCbs = [], rtPromise = null;
 function needRoute(l) { return (l.m === 'w' || l.m === 'd') && !RT[rtKey(l.m, l.a, l.b)]; }
 function queueRoutes(legs, onDone) {
   legs.filter(needRoute).forEach(l => { if (!rtQueue.some(q => rtKey(q.m, q.a, q.b) === rtKey(l.m, l.a, l.b))) rtQueue.push(l); });
-  if (!rtRunning) runRoutes(onDone);
+  if (onDone) rtCbs.push(onDone);
+  if (!rtRunning) rtPromise = runRoutes();
+  return rtPromise || Promise.resolve();
 }
-async function runRoutes(onDone) {
-  if (!navigator.onLine) return;
+async function runRoutes() {
+  if (!navigator.onLine) { rtCbs = []; return; }
   rtRunning = true; let got = 0;
   while (rtQueue.length) {
     const l = rtQueue.shift();
@@ -166,7 +168,8 @@ async function runRoutes(onDone) {
     await new Promise(r => setTimeout(r, 350));   // be gentle with the free service
   }
   store.set('rt', RT); rtRunning = false;
-  if (got && onDone) onDone();
+  const cbs = rtCbs; rtCbs = [];
+  if (got) cbs.forEach(f => { try { f(); } catch (e) {} });
 }
 function legKm(l) { const r = RT[rtKey(l.m, l.a, l.b)]; return r ? r.km : km(l.a, l.b) * (l.m === 'd' ? 1.35 : l.m === 'w' ? 1.3 : 1); }
 function planLegs(pl, d) { return (pl.paths || []).flatMap(p => parsePath(p, d)); }
@@ -187,7 +190,7 @@ function planShoes(pl) {
 }
 
 /* ---------- WEATHER (Open-Meteo, cached for offline) ---------- */
-const WXKEY = 'wx2';
+const WXKEY = 'wx3';
 let wx = store.get(WXKEY, null);       // {t, pts:{key:{time:[],...}}}
 let wxBusy = false;
 function wxPoints() {
@@ -206,11 +209,11 @@ async function fetchWx(force) {
   try {
     const P = wxPoints();
     const u = 'https://api.open-meteo.com/v1/forecast?latitude=' + P.map(x => x[1]).join(',') + '&longitude=' + P.map(x => x[2]).join(',') +
-      '&hourly=temperature_2m,precipitation_probability,precipitation,wind_speed_10m,wind_gusts_10m,cloud_cover,weather_code&forecast_days=16&timezone=GMT';
+      '&hourly=temperature_2m,precipitation_probability,precipitation,wind_speed_10m,wind_gusts_10m,cloud_cover,weather_code&daily=uv_index_max&forecast_days=16&timezone=GMT';
     const r = await fetch(u); if (!r.ok) throw new Error(r.status);
     let j = await r.json(); if (!Array.isArray(j)) j = [j];
-    const pts = {}; P.forEach((x, i) => { if (j[i] && j[i].hourly) pts[x[0]] = j[i].hourly; });
-    wx = { t: Date.now(), pts }; store.set(WXKEY, wx);
+    const pts = {}, daily = {}; P.forEach((x, i) => { if (j[i] && j[i].hourly) pts[x[0]] = j[i].hourly; if (j[i] && j[i].daily) daily[x[0]] = j[i].daily; });
+    wx = { t: Date.now(), pts, daily }; store.set(WXKEY, wx);
     if (view === 'day' || view === 'more') render();
   } catch (e) { /* stay with cache */ } finally { wxBusy = false; }
 }
@@ -254,6 +257,7 @@ function wxCard(d) {
   if (!adv.length) adv.push(['👍', d.wx.good]);
   if (S.showers && !S.cond.includes('rain')) adv.push(['🌂', 'احتمال رگبار کوتاه هست؛ یک بارانی سبک یا چتر کوچک بردارید.']);
   if (S.windy && !S.cond.includes('wind')) adv.push(['🍃', 'باد نسبتاً تند است؛ یک لایهٔ بادگیر همراه داشته باشید.']);
+  adv.push(...sunUvAdvice(d));
   if (S.tmax < 18 || (S.hpT != null && S.hpT < 12)) adv.push(['🧥', `هوا خنک است${S.hpT != null ? ` (در ${d.hp.name} حدود ${fa(Math.round(S.hpT))}°)` : ''}؛ لباس گرم بیاورید.`]);
   const age = Math.round((Date.now() - wx.t) / 60000);
   return `<div class="wx">
@@ -294,7 +298,7 @@ function placeCard(p, d, n) {
       <div class="cat">${c.fa}${p.effort ? ' · ' + EFF[p.effort] : ''}</div>
       <p>${esc(p.desc || p.note || '')}</p>
       ${dist ? `<div class="dist">${dist}</div>` : ''}
-      ${shoeLine(p)}
+      ${xmBadge(p)}${shoeLine(p)}
       ${ratingHtml(p)}
       ${p.src ? `<div class="srcs">📚 ${p.src.map(([t, u]) => /^https:\/\//.test(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(t)}</a>` : '').join(' · ')}</div>` : ''}</div>
     <div class="btns">
@@ -307,18 +311,19 @@ function placeCard(p, d, n) {
       <button class="btn sm alt" data-share="${esc(p.id)}">↗ اشتراک</button>
     </div></div>`;
 }
-function planCard(pl, d, idx) {
+function planCard(pl, d, idx, openSet) {
   const T = TIER[pl.tier];
   const pts = (pl.routes || [pl.places]).map(r => r.map(id => placeById(id)[0]).filter(Boolean));
   const mode = pl.tier === 'easy' ? 'walking' : 'driving';
   const route0 = d.port ? [...pts[0], d.port] : pts[0];
-  return `<details class="plan" style="--c:${T.c}" ${idx === 1 && !d.sea ? 'open' : ''}>
-    <summary><div class="tier">${T.i} ${T.fa} ${wxBadge(pl, d)}</div><h3>${esc(pl.title)}</h3>
+  const isOpen = openSet ? openSet.has(pl.tier) : idx === 1 && !d.sea;
+  return `<details class="plan" data-k="${pl.tier}" style="--c:${T.c}" ${isOpen ? 'open' : ''}>
+    <summary><div class="tier">${T.i} ${T.fa} ${wxBadge(pl, d)} ${planXmasBadge(pl)}</div><h3>${esc(pl.title)}</h3>
       <div class="meta"><span>⏱ ${esc(pl.time)}</span><span>💶 ${esc(pl.cost)}</span><span>${EFF[pl.effort] || ''}</span></div></summary>
-    <div class="body"><p class="sum">${esc(pl.summary)}</p>
+    <div class="body"><p class="sum">${esc(pl.summary)}</p>${planXmas(pl)}
       <ol class="steps">${pl.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol>
       ${pl.transport && pl.transport !== '—' ? `<div class="trans">🚏 ${esc(pl.transport)}</div>` : ''}
-      ${planTravel(pl, d)}${planShoes(pl)}
+      ${planTravel(pl, d)}${climbLine(pl, d)}${planShoes(pl)}
       ${pts[0].length ? `<div class="btns">
         <button class="btn" data-plan="${pl.tier}">🗺 نمایش روی نقشه</button>
         <a class="btn alt" href="${gmapDir(route0, mode)}" target="_blank" rel="noopener">مسیر در Google Maps</a>
@@ -327,8 +332,11 @@ function planCard(pl, d, idx) {
       </div>` : ''}
     </div></details>`;
 }
+let lastDayRendered = null;
 function renderDay() {
   const d = day();
+  const openSet = lastDayRendered === d.id ? new Set($$('#v-day details.plan').filter(x => x.open).map(x => x.dataset.k)) : null;
+  lastDayRendered = d.id;
   const dep = portTime(d, d.dep), arr = portTime(d, d.arr), aa = d.allAboard ? portTime(d, allAboard(d)) : null;
   const mine = custom.filter(c => c.day === d.id);
   const list = d.places.filter(p => catFilter === 'all' || (catFilter === 'star' ? starred.has(p.id) : p.cat === catFilter));
@@ -340,15 +348,18 @@ function renderDay() {
       ${arr ? `<span class="chip">⚓ رسیدن <b>${hm(arr)}</b></span>` : ''}
       ${dep ? `<span class="chip">🚢 حرکت <b>${hm(dep)}</b></span>` : ''}
       ${aa ? `<span class="chip">⏰ ${d.embark ? 'آخرین چک‌این حدود' : 'all aboard'} <b>${hm(aa)}</b></span>` : ''}
+      ${sunUvChips(d)}
     </div>
-    ${statusLine(d)}
   </div>
+  ${toolsRow(d)}
+  ${holCard(d)}
+  ${meetCard(d)}
   ${wxCard(d)}
   ${d.embark || d.last ? '' : islTeaser(d)}
   <p style="margin:12px 4px 0">${esc(d.intro)}</p>
   <ul class="notes">${d.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>
   ${d.checklist ? `<h2 class="sec">✅ ${d.last ? 'صبح آخر' : 'عصر اول در کشتی'}</h2><ol class="check">${d.checklist.map(c => `<li>${esc(c)}</li>`).join('')}</ol>` : ''}
-  ${d.plans.length ? `<h2 class="sec">سه پیشنهاد برای امروز <small>هر کس هر کدام را که دوست دارد</small></h2>${d.plans.map((p, i) => planCard(p, d, i)).join('')}` : ''}
+  ${d.plans.length ? `<h2 class="sec">سه پیشنهاد برای امروز <small>هر کس هر کدام را که دوست دارد</small></h2>${d.plans.map((p, i) => planCard(p, d, i, openSet)).join('')}` : ''}
   ${d.places.length || mine.length ? `<h2 class="sec">جاها <small>${fa(d.places.length)} مکان</small></h2>
   <div class="filters">${[['all', 'همه'], ['see', '👁 دیدنی'], ['eat', '🍽 خوراک'], ['vibe', '✨ حال‌وهوا'], ['star', '⭐ ذخیره‌شده']].map(([k, t]) => `<button data-f="${k}" class="${catFilter === k ? 'on' : ''}">${t}</button>`).join('')}</div>
   ${list.map(p => placeCard(p, d, d.places.indexOf(p) + 1)).join('') || '<div class="empty">موردی نیست</div>'}
@@ -356,6 +367,14 @@ function renderDay() {
   ${d.last || d.embark || d.sea ? '' : `<div class="btns" style="margin-top:16px"><button class="btn or" data-go="ret">⛴ تنظیم هشدار بازگشت</button><button class="btn alt" data-vote="1">🗳 رأی دادن در تلگرام</button></div>`}`;
   bindCommon($('#v-day'));
   $$('#v-day .filters button').forEach(b => b.onclick = () => { catFilter = b.dataset.f; renderDay(); });
+  if ($('#mt-me')) $('#mt-me').onchange = e => { settings.me = e.target.value; saveAll(); renderDay(); };
+  // fetch walking routes + hill data for the plan cards (once; cached for offline)
+  if (navigator.onLine && d.plans.length) {
+    const legs = d.plans.flatMap(p => planLegs(p, d)).filter(l => l.m === 'w');
+    const redraw = () => { if (view === 'day' && day() === d) { const y = scrollY; renderDay(); scrollTo(0, y); } };
+    queueRoutes(legs, () => { queueElev(legs, redraw); redraw(); });
+    queueElev(legs, redraw);
+  }
 }
 function islTeaser(d) {
   const x = (window.ISLANDS || []).find(i => i.days.includes(d.id));
@@ -370,9 +389,12 @@ function bindCommon(root) {
   $$('[data-share]', root).forEach(b => b.onclick = () => sharePlace(b.dataset.share));
   $$('[data-go]', root).forEach(b => b.onclick = () => show(b.dataset.go));
   $$('[data-vote]', root).forEach(b => b.onclick = () => tgVote(day()));
+  $$('[data-tool]', root).forEach(b => b.onclick = () => tool(b.dataset.tool));
+  $$('[data-meetmap]', root).forEach(b => b.onclick = () => { meetFocus = b.dataset.meetmap; show('map'); });
 }
 
 /* ---------- MAP view ---------- */
+let meetFocus = null;
 let map, layers, planSel = 'all', focusId = null, meMarker, meCircle, tileLayer, landLayer;
 function initMap() {
   if (map) return;
@@ -384,7 +406,10 @@ function initMap() {
   // offline fallback only: a rough island outline, shown below the tiles and only when street tiles can't be loaded
   map.createPane('land'); map.getPane('land').style.zIndex = 150;
   landLayer = L.polygon(land, { pane: 'land', color: '#b9a07a', weight: 1.5, fillColor: '#efe6d2', fillOpacity: 1, interactive: false });
-  tileLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, crossOrigin: true, attribution: '© OpenStreetMap' }).addTo(map);
+  // offline: stretch the saved zoom-16 tiles instead of asking for missing zoom 17+ tiles
+  tileLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, maxNativeZoom: navigator.onLine ? 19 : 16, crossOrigin: true, attribution: '© OpenStreetMap' }).addTo(map);
+  addEventListener('offline', () => { tileLayer.options.maxNativeZoom = 16; tileLayer.redraw(); });
+  addEventListener('online', () => { tileLayer.options.maxNativeZoom = 19; tileLayer.redraw(); });
   tileLayer.on('tileerror', () => { if (!map.hasLayer(landLayer)) landLayer.addTo(map); });
   tileLayer.on('load', () => { if (navigator.onLine && map.hasLayer(landLayer)) landLayer.remove(); });
   if (!navigator.onLine) landLayer.addTo(map);
@@ -409,7 +434,7 @@ function pinIcon(color, label, dim) {
   return L.divIcon({ className: '', html: `<div class="pin${dim ? ' dim' : ''}" style="--c:${color}"><span>${label}</span></div>`, iconSize: [28, 28], iconAnchor: [14, 28], popupAnchor: [0, -26] });
 }
 function popupHtml(p, d) {
-  return `<b>${esc(p.name)}</b>${esc((p.desc || p.note || '').slice(0, 140))}${(p.desc || '').length > 140 ? '…' : ''}
+  return `<b>${esc(p.name)}</b>${p.xmas ? `<span class="xmp ${p.xmas[0]}">🎄 ${XM[p.xmas[0]][0]} ${esc(p.xmas[2] || XM[p.xmas[0]][1])}</span><br>` : ''}${esc((p.desc || p.note || '').slice(0, 140))}${(p.desc || '').length > 140 ? '…' : ''}
   <div class="btns"><a class="btn sm" href="${gmapPlace(p, d)}" target="_blank" rel="noopener">Google Maps</a><a class="btn sm alt" href="${amapPlace(p, d)}" target="_blank" rel="noopener">Apple Maps</a><button class="btn sm alt" data-detail="${esc(p.id)}">بیشتر</button></div>`;
 }
 function renderMap() {
@@ -437,10 +462,22 @@ function renderMap() {
   custom.filter(c => c.day === d.id && c.lat).forEach(p => {
     L.marker([p.lat, p.lon], { icon: pinIcon(CATHEX.mine, '📌') }).addTo(layers).bindPopup(popupHtml(p, d), { maxWidth: 260 })._pid = p.id;
   });
+  const MT = meets[d.id];
+  if (MT && MT.g) MT.g.forEach(g => {
+    const ll = meetLL(d, g); if (!ll) return;
+    const mk = L.marker([ll.lat, ll.lon], { icon: L.divIcon({ className: '', html: `<div class="meetpin" style="--c:${TIER[g.k].hex}">🤝</div>`, iconSize: [30, 30], iconAnchor: [15, 15], popupAnchor: [0, -14] }), zIndexOffset: 1500 }).addTo(layers);
+    mk.bindPopup(`<b>قرار ${TIER[g.k].i} ${TIER[g.k].fa}</b>${g.t ? 'ساعت ' + fa(g.t) + ' · ' : ''}${esc(meetPlaceName(d, g))}${g.i.length ? '<br>👤 ' + g.i.map(i => esc(MT.p[i] || '')).join('، ') : ''}${g.x ? '<br>📝 ' + esc(g.x) : ''}`);
+    mk._meet = g.k;
+  });
   if (d.port) L.marker([d.port.lat, d.port.lon], { icon: L.divIcon({ className: '', html: '<div class="shipico">🛳</div>', iconSize: [28, 28], iconAnchor: [14, 14] }), zIndexOffset: 1000 }).addTo(layers).bindPopup(`<b>${esc(d.port.name)}</b>کشتی ما · ${d.last ? `رسیدن ${hm(portTime(d, d.arr))}، پیاده شدن` : d.embark ? `حرکت ${hm(portTime(d, d.dep))}` : `all aboard ${hm(portTime(d, allAboard(d)))}`}`);
   drawMe();
   setTimeout(() => {
     map.invalidateSize();
+    if (meetFocus) {
+      const k = meetFocus; meetFocus = null; let hit = null;
+      layers.eachLayer(l => { if (l._meet === k) hit = l; });
+      if (hit) { map.setView(hit.getLatLng(), 16); hit.openPopup(); return; }
+    }
     if (focusId) {
       const [p] = placeById(focusId); focusId = null;
       if (p) { map.setView([p.lat, p.lon], 15); layers.eachLayer(l => { if (l._pid === p.id) l.openPopup(); }); return; }
@@ -561,7 +598,7 @@ function renderRet() {
     </div>
     <p class="small">${r.routed ? '✓ بر اساس مسیر واقعی خیابان‌ها و پیاده‌روها (OpenStreetMap)' : '≈ تقریبی، بر اساس فاصلهٔ مستقیم' + (r.src === 'gps' && !navigator.onLine ? '؛ برای محاسبهٔ دقیق‌تر کمی اینترنت لازم است' : '')}. ${MODES[r.alt[0]].icon} با ${MODES[r.alt[0]].fa}: حدود ${dur(r.alt[1])}.</p>
     ${now > r.leave ? '<div class="warn">⚠️ همین حالا به سمت کشتی حرکت کنید!</div>' : `<p class="small">تا زمان حرکت: ${dur((r.leave - now) / 60000)}${r.src === 'gps' ? ' · بر اساس موقعیت ساعت ' + hm(new Date(r.at)) : ''}</p>`}
-    <div class="btns"><a class="btn sm alt" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${d.port.lat},${d.port.lon}&travelmode=${r.mode === 'walk' ? 'walking' : 'driving'}">مسیر تا کشتی در Google Maps</a><a class="btn sm alt" target="_blank" rel="noopener" href="https://maps.apple.com/?daddr=${d.port.lat},${d.port.lon}&dirflg=${r.mode === 'walk' ? 'w' : 'd'}">Apple Maps</a></div>
+    <div class="btns"><button class="btn sm" data-tool="taxi">🚕 کارت تاکسی برای راننده</button><a class="btn sm alt" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${d.port.lat},${d.port.lon}&travelmode=${r.mode === 'walk' ? 'walking' : 'driving'}">مسیر تا کشتی در Google Maps</a><a class="btn sm alt" target="_blank" rel="noopener" href="https://maps.apple.com/?daddr=${d.port.lat},${d.port.lon}&dirflg=${r.mode === 'walk' ? 'w' : 'd'}">Apple Maps</a></div>
     <h3 style="margin-top:12px">🔔 هشدار بگذارید</h3>
     <div class="btns">
       <button class="btn" id="ics">📅 افزودن به تقویم گوشی</button>
@@ -571,7 +608,9 @@ function renderRet() {
     </div>
     <p class="small">${isIOS ? 'در آیفون: «افزودن به تقویم» را بزنید و در پنجره‌ای که باز می‌شود Add را بزنید. یا در اپ Clock یک زنگ برای ساعت ' + hm(r.alarm) + ' بگذارید.' : 'رویداد تقویم دو یادآور دارد: ساعت زنگ و ساعت حرکت.'} هشدار داخل اپ فقط وقتی اپ باز است کار می‌کند. اگر جای دیگری رفتید، دوباره «محاسبه» را بزنید و هشدار را به‌روز کنید.</p>
     ` : ''}
-  </div>`;
+  </div>
+  <div class="btns" style="margin-top:12px"><button class="btn alt" data-tool="taxi">🚕 کارت تاکسی</button><button class="btn alt" data-tool="back">✅ رسیدم به کشتی</button><button class="btn alt" data-tool="sos">🆘 اضطراری</button></div>`;
+  bindCommon(el);
   $('#aa').onchange = e => { settings.aa[d.id] = e.target.value; saveAll(); if (retCalc) recalc(); renderRet(); };
   $$('#buf button').forEach(b => b.onclick = () => { settings.buffer = +b.dataset.b; saveAll(); recalc(); renderRet(); });
   $$('#mode button').forEach(b => b.onclick = () => { settings.mode = b.dataset.m; saveAll(); recalc(); renderRet(); });
@@ -708,6 +747,7 @@ function handleHash() {
   try {
     if (h.startsWith('p=')) { const [p, d] = placeById(h.slice(2)); if (p) { cur = DAYS.indexOf(d); focusId = p.id; show('map'); } return; }
     if (h.startsWith('tg=')) { const t = b64d(h.slice(3)); if (t && t.t && t.c) { TG = t; store.set('tg', TG); toast(`به گروه «${t.n || ''}» وصل شد ✓`); show('more'); } return; }
+    if (h.startsWith('meet=')) { importMeet(b64d(h.slice(5))); return; }
     if (h.startsWith('add=')) { const it = unslim(b64d(h.slice(4))); confirmImport([it], []); return; }
     if (h.startsWith('list=')) { const pk = b64d(h.slice(5)); confirmImport((pk.c || []).map(unslim), (pk.s || []).filter(id => placeById(id)[0])); return; }
   } catch (e) { toast('لینک قابل خواندن نیست'); }
@@ -802,6 +842,7 @@ function pollText(d) {
   const L = [1, 2, 3, 4].map(n => `▫️ گزینهٔ ${n}:`);
   const lines = [`🗳 برنامهٔ فردا · ${d.dow} ${dateFa(d)} · ${d.islandFa}`,
     d.sea ? '🌊 روز دریا' : d.arr ? `⚓ کشتی ${hm(portTime(d, d.arr))} تا ${hm(portTime(d, d.dep))} · ⏰ all aboard ${hm(portTime(d, allAboard(d)))}` : `🚢 حرکت کشتی ${hm(portTime(d, d.dep))} · آخرین چک‌این حدود ${hm(portTime(d, allAboard(d)))}`, '',
+    ...(d.hol ? [d.hol.t, ''] : []),
     ...pollWx(d),
     ...d.plans.map((p, i) => `${L[i]} ${TIER[p.tier].i} ${p.title}\n    ⏱ ${p.time} · 💶 ${p.cost} · ${EFF[p.effort]}${wxBadge(p, d).includes('bad') ? '\n    ⚠️ با هوای پیش‌بینی‌شده توصیه نمی‌شود' : ''}`),
     `${L[d.plans.length]} 🛳 می‌مانم روی کشتی`, '',
@@ -840,13 +881,15 @@ function renderMore() {
     <input type="url" id="pastelink" placeholder="https://behroozbashokooh.github.io/cruise-2026/#…" style="direction:ltr;margin-top:6px">
     <div class="btns"><button class="btn" id="pastego">اعمال لینک</button></div></div>
 
+  <div class="card"><h3>🧰 ابزارهای ${fa('روز ' + day().n)} · ${esc(day().sea ? 'دریا' : day().islandFa)}</h3>${toolsRow(day()) || '<p class="small">امروز ابزاری لازم نیست.</p>'}</div>
+
   <h2 class="sec">💡 نکته‌های مهم</h2>
   ${TIPS.map(x => `<div class="tip"><b>${esc(x.t)}</b>${esc(x.d)}</div>`).join('')}
 
   <div class="card"><h3>📲 نصب روی گوشی</h3>
     <p style="margin:0"><b>آیفون:</b> در Safari دکمهٔ Share ← Add to Home Screen.<br><b>اندروید:</b> در Chrome منوی ⋮ ← Install app یا Add to Home screen.</p>
-    <p class="small">بعد از یک بار باز شدن با اینترنت، اپ بدون اینترنت هم کار می‌کند. کاشی‌های نقشه‌ای که یک بار دیده‌اید هم ذخیره می‌شوند؛ پیش از سفر نقشهٔ هر روز را یک بار با وای‌فای باز کنید.</p>
-    <div class="btns"><button class="btn alt" id="warm">🗺 نقشهٔ همهٔ روزها را یک بار باز کن</button></div>
+    <p class="small">بعد از یک بار باز شدن با اینترنت، اپ بدون اینترنت هم کار می‌کند. پیش از سفر، با وای‌فای «ذخیرهٔ نقشهٔ همهٔ روزها» را بزنید تا نقشهٔ مسیرها و جاها بدون اینترنت هم دیده شود (چند دقیقه طول می‌کشد).</p>
+    <div class="btns"><button class="btn alt" id="dlall">📥 ذخیرهٔ نقشهٔ همهٔ روزها ${DAYS.filter(d => d.map && d.plans.length).every(dlDone) ? '✓' : ''}</button></div>
     <p class="small" id="ver">نسخهٔ ${fa(window.TRIP.version)}</p></div>`;
   $('#pd').onchange = e => { pollDay = +e.target.value; renderMore(); };
   $('#pcopy').onclick = () => copy(pollText(pd));
@@ -862,20 +905,411 @@ function renderMore() {
       $$('[data-chat]').forEach(b => b.onclick = () => { TG = { t: tok, c: b.dataset.chat, n: chats[b.dataset.chat] }; store.set('tg', TG); toast('وصل شد ✓'); renderMore(); });
     } catch (e) { toast('خطا: ' + e.message, 4000); }
   };
-  $('#warm').onclick = warmMaps;
+  $('#dlall').onclick = downloadAll;
+  bindCommon($('#v-more'));
 }
-async function warmMaps() {
-  // open each day's map once at its default view so the viewed tiles are cached
-  if (!navigator.onLine) { toast('برای این کار اینترنت لازم است'); return; }
-  const keep = cur; show('map');
-  for (let i = 0; i < DAYS.length; i++) {
-    if (!DAYS[i].map) continue;
-    cur = i; planSel = 'all'; renderDays(); renderMap();
-    queueRoutes(DAYS[i].plans.flatMap(p => planLegs(p, DAYS[i])));
-    toast(`نقشهٔ ${DAYS[i].islandFa}…`, 1800);
-    await new Promise(r => setTimeout(r, 2500));
+/* ======================================================================
+   EXTRA TOOLS: holidays · taxi & phrase cards · SOS · countdown · sun/UV
+   hill climb · offline map download · groups & meeting points
+   ====================================================================== */
+
+/* ---------- sun & UV ---------- */
+function sunsetUTC(lat, lon, iso) {
+  const r = Math.PI / 180, [y, m, dd] = iso.split('-').map(Number);
+  const n = Math.round(Date.UTC(y, m - 1, dd, 12) / 864e5 + 2440587.5 - 2451545.0);
+  const Js = n - lon / 360;
+  const M = (357.5291 + 0.98560028 * Js) % 360;
+  const C = 1.9148 * Math.sin(M * r) + 0.02 * Math.sin(2 * M * r) + 0.0003 * Math.sin(3 * M * r);
+  const lam = (M + C + 180 + 102.9372) % 360;
+  const Jt = 2451545 + Js + 0.0053 * Math.sin(M * r) - 0.0069 * Math.sin(2 * lam * r);
+  const dec = Math.asin(Math.sin(lam * r) * Math.sin(23.4397 * r));
+  const w = Math.acos((Math.sin(-0.833 * r) - Math.sin(lat * r) * Math.sin(dec)) / (Math.cos(lat * r) * Math.cos(dec)));
+  return new Date((Jt + w / r / 360 - 2440587.5) * 864e5);
+}
+function uvFor(d) {
+  const D = wx && wx.daily && wx.daily[d.id + 'p']; if (!D || !D.time) return null;
+  const i = D.time.indexOf(d.date); return i >= 0 && D.uv_index_max[i] != null ? D.uv_index_max[i] : null;
+}
+const UVL = v => v < 3 ? 'کم' : v < 6 ? 'متوسط' : v < 8 ? 'زیاد' : v < 11 ? 'خیلی زیاد' : 'شدید';
+function sunUvChips(d) {
+  if (!d.port || d.sea) return '';
+  const ss = sunsetUTC(d.port.lat, d.port.lon, d.date), uv = uvFor(d);
+  return `<span class="chip">🌅 غروب <b>${hm(ss)}</b></span>${uv != null ? `<span class="chip">☀️ UV <b>${fa(Math.round(uv))}</b> ${UVL(uv)}</span>` : ''}`;
+}
+function sunUvAdvice(d) {
+  const uv = uvFor(d), ss = sunsetUTC(d.port.lat, d.port.lon, d.date), out = [];
+  if (uv != null && uv >= 3) out.push(['🧴', `شاخص UV ${fa(Math.round(uv))} (${UVL(uv)}) است؛ حتی در دسامبر ضدآفتاب، کلاه و عینک آفتابی بردارید.`]);
+  const dep = d.dep && portTime(d, d.dep);
+  if (dep && dep > ss) out.push(['🌅', `هوا ساعت ${hm(ss)} تاریک می‌شود و کشتی بعد از آن حرکت می‌کند؛ اگر بعدازظهر بیرون هستید، چراغ‌قوهٔ گوشی و یک لایهٔ گرم کافی است.`]);
+  return out;
+}
+
+/* ---------- Christmas ---------- */
+const XM = { open: ['✅', 'باز'], short: ['🕑', 'ساعت کوتاه‌تر'], check: ['❓', 'پیش از رفتن چک کنید'], closed: ['⛔', 'بسته'] };
+// keep Latin-script names in order inside Persian text
+const bidi = t => esc(t).replace(/[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9 .'’&-]*[A-Za-zÀ-ÿ0-9]|[A-Za-zÀ-ÿ]/g, m => `<bdi>${m}</bdi>`);
+const holCard = d => d.hol ? `<div class="hol"><b>${bidi(d.hol.t)}</b><p>${bidi(d.hol.d)}</p></div>` : '';
+const xmBadge = p => p.xmas ? `<div class="xm ${p.xmas[0]}">🎄 ${XM[p.xmas[0]][0]} <b>${esc(p.xmas[2] || XM[p.xmas[0]][1])}</b> · ${bidi(p.xmas[1])}</div>` : '';
+function planXmas(pl) {
+  const ps = pl.places.map(id => placeById(id)[0]).filter(p => p && p.xmas);
+  const cl = ps.filter(p => p.xmas[0] === 'closed'), ck = ps.filter(p => p.xmas[0] === 'check');
+  if (!cl.length && !ck.length) return '';
+  const nm = a => a.map(p => `<bdi>${esc(p.name)}</bdi>`).join('، ');
+  return `<div class="xm ${cl.length ? 'closed' : 'check'}">🎄 ${cl.length ? `⛔ امروز بسته: ${nm(cl)}` : ''}${cl.length && ck.length ? '<br>' : ''}${ck.length ? `❓ پیش از رفتن چک کنید: ${nm(ck)}` : ''}</div>`;
+}
+const planXmasBadge = pl => pl.places.some(id => { const p = placeById(id)[0]; return p && p.xmas && p.xmas[0] === 'closed'; }) ? '<span class="wxb bad">🎄 بخشی امروز بسته</span>' : '';
+
+/* ---------- tools row ---------- */
+function toolsRow(d) {
+  const t = [];
+  if (!d.sea && d.taxi && !d.embark && !d.last) t.push(['taxi', '🚕', 'کارت تاکسی']);
+  if (!d.sea) t.push(['phr', '🗣', 'عبارت‌ها'], ['sos', '🆘', 'اضطراری']);
+  if (d.map && d.plans.length) t.push(['dl', '📥', dlDone(d) ? 'نقشه آفلاین ✓' : 'نقشهٔ آفلاین']);
+  if (d.plans.length && !d.sea) t.push(['meet', '👥', 'گروه‌ها و قرار']);
+  return t.length ? `<div class="tools">${t.map(([k, i, l]) => `<button data-tool="${k}"><i>${i}</i>${l}</button>`).join('')}</div>` : '';
+}
+function tool(k, d) {
+  d = d || day();
+  ({ taxi: () => openTaxi(d), phr: () => openPhrases(d), sos: () => openSos(d), dl: () => downloadDay(d), meet: () => openMeetEditor(d), back: () => sendBack(d) })[k]();
+}
+
+/* ---------- speech ---------- */
+function say(text, lang) {
+  if (!('speechSynthesis' in window)) { toast('این گوشی خواندن متن را پشتیبانی نمی‌کند'); return; }
+  const code = lang === 'pt' ? 'pt-PT' : 'es-ES';
+  const u = new SpeechSynthesisUtterance(text); u.lang = code; u.rate = 0.85;
+  const vs = speechSynthesis.getVoices();
+  const v = vs.find(x => x.lang === code) || vs.find(x => (x.lang || '').startsWith(lang));
+  if (v) u.voice = v;
+  speechSynthesis.cancel(); speechSynthesis.speak(u);
+}
+
+/* ---------- taxi card ---------- */
+function taxiText(d, p) {
+  const pt = d.lang === 'pt', ship = window.TRIP.ship;
+  if (!p) return pt ? { a: 'Por favor, leve-me ao porto:', b: d.taxi, c: `O meu navio: ${ship} · parte às ${d.dep}` }
+                    : { a: 'Por favor, lléveme al puerto:', b: d.taxi, c: `Mi barco: ${ship} · sale a las ${d.dep}` };
+  return { a: pt ? 'Por favor, leve-me a:' : 'Por favor, lléveme a:', b: p.name, c: d.town || d.island };
+}
+function openTaxi(d, pid) {
+  const p = pid ? placeById(pid)[0] : null, T = taxiText(d, p), dst = p || d.port;
+  const opts = d.places.filter(x => isFinite(x.lat)).map(x => `<option value="${esc(x.id)}" ${x.id === pid ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
+  openSheet(`<div class="taxicard" id="txc" lang="${d.lang}"><div class="tc-a">${esc(T.a)}</div><div class="tc-b">${esc(T.b)}</div><div class="tc-c">${esc(T.c)}</div></div>
+    <p class="small">این کارت را به راننده نشان دهید. معنی: «لطفاً مرا ${p ? 'به این مقصد' : `به ترمینال کشتی‌ها ببرید؛ کشتی من ${esc(window.TRIP.ship)} است و ساعت ${hm(portTime(d, d.dep))} حرکت می‌کند`}${p ? ' ببرید' : ''}».</p>
+    <div class="row"><label>مقصد</label><select id="tx-d"><option value="">⛴ کشتی</option>${opts}</select></div>
+    <div class="btns"><button class="btn" id="tx-say">🔊 بلند بخوان</button><button class="btn alt" id="tx-big">⛶ تمام‌صفحه</button>
+      <a class="btn alt" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${dst.lat},${dst.lon}&travelmode=driving">مسیر در Google Maps</a></div>
+    <p class="small">برای ده نفر معمولاً دو یا سه تاکسی لازم است یا یک تاکسی بزرگ ۸ نفره؛ جملهٔ درخواستش در «عبارت‌ها» هست.</p>`);
+  $('#tx-d').onchange = e => openTaxi(d, e.target.value || null);
+  $('#tx-say').onclick = () => say(`${T.a} ${T.b}`, d.lang);
+  $('#tx-big').onclick = () => $('#txc').classList.add('full');
+  $('#txc').onclick = () => $('#txc').classList.remove('full');
+}
+
+/* ---------- phrases ---------- */
+let phrLang = null;
+function openPhrases(d) {
+  const L = phrLang || d.lang || 'es', P = window.PHRASES || [], c = L === 'pt' ? [3, 4] : [1, 2];
+  openSheet(`<h3>🗣 عبارت‌های کاربردی</h3>
+    <div class="seg" id="ph-l"><button data-l="es" class="${L === 'es' ? 'on' : ''}">اسپانیایی · قناری</button><button data-l="pt" class="${L === 'pt' ? 'on' : ''}">پرتغالی · مادیرا</button></div>
+    <p class="small">روی هر عبارت بزنید تا گوشی آن را بلند بخواند. بیشتر گوشی‌ها بدون اینترنت هم می‌خوانند.</p>
+    <div class="phr">${P.map((x, i) => `<button class="ph" data-ph="${i}"><span class="ph-f">${esc(x[0])}</span><span class="ph-o" lang="${L}">${esc(x[c[0]])}</span><span class="ph-p">${esc(x[c[1]])}</span><i>🔊</i></button>`).join('')}</div>`);
+  $$('#ph-l button').forEach(b => b.onclick = () => { phrLang = b.dataset.l; openPhrases(d); });
+  $$('[data-ph]').forEach(b => b.onclick = () => say(P[+b.dataset.ph][c[0]].replace(/\s*\/.*$/, ''), L));
+}
+
+/* ---------- SOS ---------- */
+function openSos(d) {
+  const at = me && d.port && km(me, d.port) < 80 ? me : d.port;
+  const pt = d.lang === 'pt';
+  const near = q => `https://www.google.com/maps/search/${encodeURIComponent(q)}/@${(+at.lat).toFixed(5)},${(+at.lon).toFixed(5)},15z`;
+  const ag = (settings.agent || {})[d.id] || (meets[d.id] && meets[d.id].a) || '';
+  openSheet(`<h3>🆘 اضطراری · ${esc(d.islandFa || 'کشتی')}</h3>
+    <a class="btn sosb" href="tel:112">📞 ۱۱۲ · اورژانس، پلیس، آتش‌نشانی</a>
+    <p class="small">شمارهٔ ۱۱۲ در اسپانیا و پرتغال رایگان است و معمولاً به انگلیسی هم جواب می‌دهند.</p>
+    <div class="card"><b>⛴ نمایندهٔ کشتی در بندر (Port agent)</b>
+      <p class="small" style="margin:2px 0">اگر جا ماندید یا به کشتی نرسیدید با او تماس بگیرید. شماره‌اش معمولاً در برنامهٔ روزانهٔ کشتی یا اپ MSC هست.</p>
+      <div class="row"><input type="tel" id="ag" value="${esc(ag)}" placeholder="+34 …" style="direction:ltr;flex:1">${ag ? `<a class="btn sm" href="tel:${esc(ag.replace(/[^\d+]/g, ''))}">📞 تماس</a>` : ''}</div></div>
+    ${(d.er || []).length ? `<div class="card"><b>🏥 بیمارستان با اورژانس</b>${d.er.map(([n, t]) => `<div class="erh"><span class="ltr">${esc(n)}</span><div class="btns"><a class="btn sm alt" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(n + ', ' + t)}">Google Maps</a><a class="btn sm alt" target="_blank" rel="noopener" href="https://maps.apple.com/?q=${encodeURIComponent(n + ', ' + t)}">Apple Maps</a></div></div>`).join('')}
+      <p class="small">در کشتی هم مرکز پزشکی (Medical Centre) هست.</p></div>` : ''}
+    ${at ? `<div class="card"><b>📍 نزدیک ${at === me ? 'شما' : 'بندر'}</b><div class="btns">
+      <a class="btn sm alt" target="_blank" rel="noopener" href="${near(pt ? 'farmácia' : 'farmacia')}">💊 داروخانه</a>
+      <a class="btn sm alt" target="_blank" rel="noopener" href="${near(pt ? 'multibanco' : 'cajero automático')}">🏧 خودپرداز</a>
+      <a class="btn sm alt" target="_blank" rel="noopener" href="${near(pt ? 'casa de banho pública' : 'aseos públicos')}">🚻 دستشویی</a>
+      <a class="btn sm alt" target="_blank" rel="noopener" href="${near(pt ? 'praça de táxis' : 'parada de taxi')}">🚕 ایستگاه تاکسی</a></div>
+      <p class="small">داروخانه‌ای که شب یا روز تعطیل باز است: <bdi>${pt ? 'farmácia de serviço' : 'farmacia de guardia'}</bdi>.${d.hol && d.date === '2026-12-25' ? ' امروز تعطیل رسمی است؛ دنبال همین داروخانه‌ها بگردید.' : ''}</p></div>` : ''}
+    <div class="card"><b>🧭 اگر از گروه جدا شدید</b><p class="small" style="margin:2px 0">مستقیم به کشتی برگردید و در گروه تلگرام خبر بدهید. کارت تاکسی آدرس بندر را به زبان محلی دارد.</p>
+      <div class="btns">${d.taxi && !d.embark && !d.last ? '<button class="btn sm" data-tool="taxi">🚕 کارت تاکسی</button>' : ''}<button class="btn sm alt" data-tool="phr">🗣 عبارت‌ها</button></div></div>`);
+  $('#ag').onchange = e => { settings.agent = settings.agent || {}; settings.agent[d.id] = e.target.value.trim().slice(0, 30); saveAll(); openSos(d); };
+}
+
+/* ---------- all-aboard countdown (header strip on the current port day) ---------- */
+function leaveFor(d) {
+  const s = store.get('inapp', null); if (s && s.day === d.id) return s.leave;
+  return retCalc && retCalc.day === d.id ? +retCalc.leave : null;
+}
+function cdUpdate() {
+  const el = $('#cd'); if (!el) return;
+  const d = DAYS.find(x => x.date === todayISO());
+  let html = '', cls = '';
+  if (d && !d.sea && !d.last && d.allAboard) {
+    const now = Date.now(), aa = portTime(d, allAboard(d)), arr = d.arr ? portTime(d, d.arr) : null;
+    if (d.embark) { if (now < aa) html = `🧳 آخرین چک‌این حدود ${hm(aa)} · ${dur((aa - now) / 6e4)} مانده`; cls = 'calm'; }
+    else if (arr && now < arr) { html = `⚓ کشتی ${hm(arr)} به ${esc(d.islandFa)} می‌رسد · all aboard ${hm(aa)}`; cls = 'calm'; }
+    else if (now < aa) {
+      const left = (aa - now) / 6e4, lv = leaveFor(d);
+      html = `⏳ ${dur(left)} تا all aboard (${hm(aa)})${lv && lv > now ? ` · حرکت شما ${hm(new Date(lv))}` : ''}`;
+      cls = left <= 30 ? 'danger' : left <= 90 ? 'warn' : '';
+    } else if (now < aa + 30 * 6e4) { html = `⚠️ زمان all aboard (${hm(aa)}) گذشت؛ اگر هنوز بیرون هستید فوراً برگردید`; cls = 'danger'; }
   }
-  cur = keep; renderDays(); renderMap(); toast('نقشه‌ها ذخیره شدند ✓');
+  el.hidden = !html; el.className = 'cd ' + cls; el.innerHTML = html ? `<span>${html}</span><b>‹</b>` : '';
+}
+
+/* ---------- hill climb on walking legs (Open-Meteo elevation, cached) ---------- */
+let EL = store.get('el', {});
+const elQ = []; let elBusy = false;
+function resample(c, step) {   // c: [[lat,lon]…] → points every `step` km, with distance along the line
+  const out = [[c[0][0], c[0][1], 0]]; let acc = 0, carry = 0;
+  for (let i = 1; i < c.length; i++) {
+    const a = { lat: c[i - 1][0], lon: c[i - 1][1] }, b = { lat: c[i][0], lon: c[i][1] }, seg = km(a, b);
+    let t = step - carry;
+    while (t <= seg) { const f = seg ? t / seg : 0; out.push([a.lat + (b.lat - a.lat) * f, a.lon + (b.lon - a.lon) * f, acc + t]); t += step; }
+    carry = seg - (t - step); acc += seg;
+  }
+  const z = c[c.length - 1]; if (acc - out[out.length - 1][2] > 0.005) out.push([z[0], z[1], acc]);
+  return out;
+}
+function climb(pts, z) {
+  const s = z.map((v, i) => (z[Math.max(0, i - 1)] + v + z[Math.min(z.length - 1, i + 1)]) / 3);
+  let up = 0, down = 0, ref = s[0];
+  for (const v of s) { if (v - ref >= 2) { up += v - ref; ref = v; } else if (ref - v >= 2) { down += ref - v; ref = v; } }
+  let steep = 0;
+  for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) { const dk = pts[j][2] - pts[i][2]; if (dk >= 0.15) { steep = Math.max(steep, Math.abs(s[j] - s[i]) / (dk * 1000)); break; } }
+  return { up: Math.round(up), down: Math.round(down), steep: +steep.toFixed(3) };
+}
+function queueElev(legs, onDone) {
+  legs.forEach(l => {
+    if (l.m !== 'w') return;
+    const key = rtKey('w', l.a, l.b), r = RT[key];
+    if (!r || EL[key] || elQ.some(j => j.key === key)) return;
+    elQ.push({ key, pts: resample(r.c, Math.max(0.05, r.km / 95)).slice(0, 100) });
+  });
+  if (elQ.length) runElev(onDone);
+}
+async function runElev(onDone) {
+  if (elBusy || !navigator.onLine) return; elBusy = true; let got = 0;
+  try {
+    while (elQ.length) {
+      const batch = []; let n = 0;
+      while (elQ.length && (!batch.length || n + elQ[0].pts.length <= 100)) { const j = elQ.shift(); batch.push(j); n += j.pts.length; }
+      const all = batch.flatMap(j => j.pts);
+      const r = await fetch('https://api.open-meteo.com/v1/elevation?latitude=' + all.map(p => p[0].toFixed(5)).join(',') + '&longitude=' + all.map(p => p[1].toFixed(5)).join(','));
+      if (!r.ok) break;
+      const e = (await r.json()).elevation; if (!Array.isArray(e) || e.length !== all.length) break;
+      let k = 0;
+      for (const j of batch) { EL[j.key] = climb(j.pts, e.slice(k, k + j.pts.length)); k += j.pts.length; got++; }
+      await new Promise(res => setTimeout(res, 300));
+    }
+  } catch (e) { /* keep what we have */ }
+  store.set('el', EL); elBusy = false;
+  if (got && onDone) onDone();
+}
+function climbLine(pl, d) {
+  if (!pl.paths) return '';
+  const w = parsePath(pl.paths[0], d).filter(l => l.m === 'w');
+  if (!w.length) return '';
+  const c = w.map(l => EL[rtKey('w', l.a, l.b)]).filter(Boolean);
+  if (!c.length) return '';
+  const up = c.reduce((s, x) => s + x.up, 0), st = Math.max(...c.map(x => x.steep));
+  const txt = up < 15 ? 'مسیر پیاده تقریباً صاف است' : `حدود ${fa(Math.round(up / 5) * 5)} متر سربالایی در مسیر پیاده${st >= 0.1 ? ' · شیب تند در بخشی از مسیر' : st >= 0.06 ? ' · چند سربالایی ملایم' : ''}`;
+  return `<div class="trans ${st >= 0.1 || up >= 120 ? 'hill' : ''}">⛰ ${txt}</div>`;
+}
+
+/* ---------- offline map download (z ≤ 16, per OSM tile policy) ---------- */
+const TILE_URL = 'https://tile.openstreetmap.org/';
+function tileXY(lat, lon, z) { const n = 2 ** z, r = lat * Math.PI / 180; return [Math.floor((lon + 180) / 360 * n), Math.floor((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * n)]; }
+function dayTiles(d) {
+  const set = new Set();
+  const add = (lat, lon, z, r) => { const [x, y] = tileXY(lat, lon, z); for (let i = -r; i <= r; i++) for (let j = -r; j <= r; j++) set.add(`${z}/${x + i}/${y + j}`); };
+  const pts = d.places.filter(p => isFinite(p.lat)).map(p => [p.lat, p.lon]).concat([[d.port.lat, d.port.lon]]);
+  const la = pts.map(p => p[0]), lo = pts.map(p => p[1]);
+  for (let z = 9; z <= 12; z++) {
+    const [x0, y0] = tileXY(Math.max(...la), Math.min(...lo), z), [x1, y1] = tileXY(Math.min(...la), Math.max(...lo), z);
+    for (let x = x0 - 1; x <= x1 + 1; x++) for (let y = y0 - 1; y <= y1 + 1; y++) set.add(`${z}/${x}/${y}`);
+  }
+  for (const [a, o] of pts) for (let z = 13; z <= 16; z++) add(a, o, z, 1);
+  for (const l of d.plans.flatMap(p => planLegs(p, d))) {
+    const r = RT[rtKey(l.m, l.a, l.b)], c = r ? r.c : [[l.a.lat, l.a.lon], [l.b.lat, l.b.lon]];
+    const foot = l.m !== 'd';
+    for (const [a, o] of resample(c, foot ? 0.1 : 0.4)) { add(a, o, 13, 0); add(a, o, 14, 0); add(a, o, 15, foot ? 1 : 0); if (foot) add(a, o, 16, 1); }
+  }
+  return [...set];
+}
+const dlDone = d => !!(store.get('dl', {})[d.id]);
+let dlBusy = false;
+async function downloadDay(d, quiet) {
+  if (!navigator.onLine) { toast('برای ذخیرهٔ نقشه اینترنت لازم است'); return false; }
+  if (!('caches' in window)) { toast('این مرورگر ذخیرهٔ نقشه را پشتیبانی نمی‌کند'); return false; }
+  if (dlBusy) { toast('در حال ذخیرهٔ نقشه…'); return false; }
+  dlBusy = true; let ok = false;
+  try {
+    toast(`📥 آماده کردن نقشهٔ ${d.islandFa}…`, 3000);
+    await queueRoutes(d.plans.flatMap(p => planLegs(p, d)));
+    const tiles = dayTiles(d).slice(0, 1500), total = tiles.length, c = await caches.open('jg-tiles');
+    let done = 0, fail = 0;
+    const worker = async () => {
+      while (tiles.length && fail <= 40) {
+        const u = TILE_URL + tiles.shift() + '.png';
+        try {
+          if (!(await c.match(u, { ignoreVary: true }))) { const r = await fetch(u, { mode: 'cors', credentials: 'omit' }); if (r.ok) await c.put(u, r); else fail++; }
+        } catch (e) { fail++; }
+        if (++done % 40 === 0) toast(`📥 نقشهٔ ${d.islandFa}: ${fa(Math.round(done / total * 100))}٪`, 3000);
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+    ok = fail <= 40;
+    if (ok) { const dl = store.get('dl', {}); dl[d.id] = Date.now(); store.set('dl', dl); }
+    if (!quiet) toast(ok ? `✓ نقشهٔ ${d.islandFa} برای استفادهٔ بدون اینترنت ذخیره شد` : 'ذخیرهٔ نقشه کامل نشد؛ با اینترنت بهتر دوباره بزنید', 4500);
+  } finally { dlBusy = false; if (view === 'day' && !quiet) { const y = scrollY; renderDay(); scrollTo(0, y); } }
+  return ok;
+}
+async function downloadAll() {
+  if (!navigator.onLine) { toast('برای ذخیرهٔ نقشه اینترنت لازم است'); return; }
+  const ds = DAYS.filter(d => d.map && d.plans.length);
+  let n = 0;
+  for (const d of ds) { toast(`📥 ${fa(++n)} از ${fa(ds.length)}: نقشهٔ ${d.islandFa}…`, 4000); if (!(await downloadDay(d, true))) { toast('ذخیره نیمه‌کاره ماند؛ دوباره امتحان کنید', 4500); return; } }
+  toast('✓ نقشهٔ همهٔ روزها ذخیره شد', 4500); if (view === 'more') renderMore();
+}
+
+/* ---------- groups & meeting points ---------- */
+let meets = store.get('meets', {});
+const KLABEL = k => k === 'ship' ? '🛳 روی کشتی' : TIER[k].i + ' ' + TIER[k].fa;
+function meetLL(d, g) {
+  if (!g.m || g.k === 'ship') return null;
+  if (g.m === 'port') return d.port;
+  if (Array.isArray(g.m)) return { lat: g.m[0], lon: g.m[1] };
+  const p = placeById(g.m)[0]; return p && isFinite(p.lat) ? p : null;
+}
+function meetPlaceName(d, g) {
+  if (g.m === 'port') return 'جلوی کشتی';
+  if (Array.isArray(g.m)) return 'نقطهٔ روی نقشه';
+  const p = placeById(g.m)[0]; return p ? p.name : '';
+}
+function meetCard(d) {
+  const M = meets[d.id]; if (!M || !M.g || !M.g.length) return '';
+  const mi = M.p.indexOf(settings.me);
+  return `<div class="meet"><h3>👥 گروه‌ها و قرارهای امروز</h3>
+    ${M.g.map(g => {
+      const mine = mi >= 0 && g.i.includes(mi), ll = meetLL(d, g);
+      return `<div class="mg${mine ? ' mine' : ''}" style="--c:${g.k === 'ship' ? '#0b2545' : TIER[g.k].hex}"><div class="mg-h">${KLABEL(g.k)}${mine ? ' <span class="you">شما</span>' : ''}</div>
+        ${g.i.length ? `<div class="small">👤 ${g.i.map(i => esc(M.p[i] || '')).join('، ')}</div>` : ''}
+        ${g.k !== 'ship' && (g.t || g.m) ? `<div>🤝 قرار${g.t ? ` ساعت <b>${fa(g.t)}</b>` : ''}${g.m ? `: <bdi>${esc(meetPlaceName(d, g))}</bdi>` : ''}</div>` : ''}
+        ${g.x ? `<div class="small">📝 ${esc(g.x)}</div>` : ''}
+        ${ll ? `<div class="btns"><button class="btn sm alt" data-meetmap="${g.k}">🗺 روی نقشه</button><a class="btn sm alt" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${ll.lat},${ll.lon}&travelmode=walking">مسیر پیاده</a></div>` : ''}</div>`;
+    }).join('')}
+    <div class="row"><label>من</label><select id="mt-me"><option value="">نام شما را انتخاب کنید</option>${M.p.map(n => `<option ${n === settings.me ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
+    <div class="btns"><button class="btn" data-tool="back">✅ رسیدم به کشتی</button><button class="btn alt" data-tool="meet">✏️ ویرایش گروه‌ها</button></div></div>`;
+}
+function openMeetEditor(d) {
+  const prev = meets[d.id] || { d: d.id, p: [], g: [] };
+  const people = (settings.people && settings.people.length) ? settings.people : prev.p;
+  const ks = [...d.plans.map(p => p.tier), 'ship'];
+  const gOf = n => { const i = prev.p.indexOf(n); return i < 0 ? '' : ((prev.g.find(g => g.i.includes(i)) || {}).k || ''); };
+  openSheet(`<h3>👥 گروه‌ها و قرار · ${fa('روز ' + d.n)} · ${esc(d.islandFa)}</h3>
+    <details ${people.length ? '' : 'open'}><summary class="small">✏️ نام همسفرها (${fa(people.length)} نفر)</summary>
+      <textarea id="mt-names" rows="6" placeholder="هر نام در یک خط">${esc(people.join('\n'))}</textarea>
+      <div class="btns"><button class="btn sm" id="mt-savenames">ذخیرهٔ نام‌ها</button></div></details>
+    ${people.length ? `<p class="small">بعد از نظرسنجی، هر نفر با کدام برنامه می‌رود؟</p>
+    <div class="mt-people">${people.map((n, i) => `<div class="mt-p"><b>${esc(n)}</b><select data-pi="${i}"><option value="">—</option>${ks.map(k => `<option value="${k}" ${gOf(n) === k ? 'selected' : ''}>${KLABEL(k)}</option>`).join('')}</select></div>`).join('')}</div>
+    <h4 style="margin:14px 0 4px">🤝 قرار هر گروه</h4>
+    ${d.plans.map(pl => { const k = pl.tier, g = prev.g.find(x => x.k === k) || {};
+      return `<div class="mt-g"><b>${KLABEL(k)}</b> <span class="small">${esc(pl.title)}</span>
+        <div class="row"><select data-gm="${k}" style="flex:1"><option value="">بدون قرار</option><option value="port" ${g.m === 'port' ? 'selected' : ''}>⛴ جلوی کشتی</option>${pl.places.map(id => placeById(id)[0]).filter(p => p && isFinite(p.lat)).map(p => `<option value="${esc(p.id)}" ${g.m === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}${Array.isArray(g.m) ? '<option value="ll" selected>📍 نقطهٔ انتخاب‌شده قبلی</option>' : ''}<option value="me">📍 موقعیت فعلی من</option></select>
+        <input type="time" data-gt="${k}" value="${esc(g.t || '')}"></div>
+        <input type="text" data-gx="${k}" value="${esc(g.x || '')}" placeholder="یادداشت (مثلاً ناهار در …)" maxlength="120"></div>`; }).join('')}
+    <div class="row"><label>📞 نمایندهٔ کشتی</label><input type="tel" id="mt-ag" style="direction:ltr;flex:1" value="${esc(prev.a || (settings.agent || {})[d.id] || '')}" placeholder="+34 …"></div>
+    <div class="btns"><button class="btn or" id="mt-send">📣 ذخیره و ارسال به گروه</button><button class="btn alt" id="mt-save">فقط ذخیره</button>${meets[d.id] ? '<button class="btn alt" id="mt-del">پاک کردن</button>' : ''}</div>
+    <p class="small">${TG ? `پیام با ربات مستقیم در گروه «${esc(TG.n || '')}» فرستاده می‌شود.` : 'تلگرام باز می‌شود تا پیام را در گروه بفرستید.'} هر کس لینک داخل پیام را باز کند، گروه و محل قرارش را در برنامهٔ روز و روی نقشه می‌بیند.</p>` : ''}`);
+  $('#mt-savenames').onclick = () => {
+    settings.people = [...new Set($('#mt-names').value.split('\n').map(s => s.trim().slice(0, 30)).filter(Boolean))].slice(0, 30);
+    saveAll(); openMeetEditor(d);
+  };
+  if (!people.length) return;
+  const collect = () => {
+    const g = {};
+    $$('[data-pi]').forEach(s => { if (s.value) (g[s.value] = g[s.value] || { k: s.value, i: [] }).i.push(+s.dataset.pi); });
+    $$('[data-gm]').forEach(s => {
+      const k = s.dataset.gm, t = $(`[data-gt="${k}"]`).value, x = $(`[data-gx="${k}"]`).value.trim();
+      if (!s.value && !t && !x) return;
+      const o = g[k] = g[k] || { k, i: [] };
+      if (s.value === 'me') o.m = me ? [+me.lat.toFixed(5), +me.lon.toFixed(5)] : 'port';
+      else if (s.value === 'll') o.m = (prev.g.find(z => z.k === k) || {}).m;
+      else if (s.value) o.m = s.value;
+      if (t) o.t = t; if (x) o.x = x.slice(0, 120);
+    });
+    const order = [...d.plans.map(p => p.tier), 'ship'];
+    return { d: d.id, p: people, g: Object.values(g).sort((a, b) => order.indexOf(a.k) - order.indexOf(b.k)), a: $('#mt-ag').value.trim().slice(0, 30) };
+  };
+  const save = () => { const M = collect(); meets[d.id] = M; store.set('meets', meets); return M; };
+  const needMe = () => $$('[data-gm]').some(s => s.value === 'me') && !me;
+  $('#mt-save').onclick = () => { const go = () => { save(); closeSheet(); toast('ذخیره شد ✓'); render(); }; needMe() ? locate(go) : go(); };
+  $('#mt-send').onclick = () => { const go = () => { const M = save(); closeSheet(); render(); sendMeet(d, M); }; needMe() ? locate(go) : go(); };
+  if ($('#mt-del')) $('#mt-del').onclick = () => { delete meets[d.id]; store.set('meets', meets); closeSheet(); render(); };
+}
+const meetLink = M => APP_URL + '#meet=' + b64e(M);
+function meetText(d, M) {
+  const L = [`👥 گروه‌ها و قرارهای ${d.dow} ${dateFa(d)} · ${d.islandFa}`, `⏰ all aboard ساعت ${allAboard(d)}`, ''];
+  for (const g of M.g) {
+    const pl = d.plans.find(p => p.tier === g.k);
+    L.push(g.k === 'ship' ? '🛳 روی کشتی' : `${TIER[g.k].i} ${TIER[g.k].fa}: ${pl ? pl.title : ''}`);
+    if (g.i.length) L.push(`    👤 ${g.i.map(i => M.p[i]).join('، ')}`);
+    if (g.k !== 'ship' && (g.t || g.m)) L.push(`    🤝 قرار${g.t ? ' ساعت ' + g.t : ''}${g.m ? ': ' + meetPlaceName(d, g) : ''}`);
+    if (g.x) L.push(`    📝 ${g.x}`);
+  }
+  return fa(L.join('\n')) + (M.a ? `\n\n📞 نمایندهٔ کشتی در بندر: ${M.a}` : '') + `\n\nگروه‌ها و محل قرار روی نقشه 👇\n${meetLink(M)}`;
+}
+function shareText(text) {
+  if (navigator.share) navigator.share({ text }).catch(() => {});
+  else window.open('https://t.me/share/url?url=' + encodeURIComponent(text), '_blank');
+}
+async function sendMeet(d, M) {
+  const text = meetText(d, M);
+  if (TG && navigator.onLine) {
+    try { await tgApi('sendMessage', { chat_id: TG.c, text, disable_web_page_preview: true }); toast('در گروه تلگرام فرستاده شد ✓'); return; }
+    catch (e) { toast('ربات نتوانست بفرستد؛ با تلگرام بفرستید'); }
+  }
+  shareText(text);
+}
+function sendBack(d) {
+  if (!settings.me) {
+    const ppl = settings.people || [];
+    if (ppl.length) { askMe(ppl, () => sendBack(d)); return; }
+    const n = (prompt('نام شما؟') || '').trim().slice(0, 30); if (!n) return; settings.me = n; saveAll();
+  }
+  shareText(`✅ ${settings.me} سوار کشتی شد · ساعت ${hm(new Date())}`);
+}
+function askMe(ppl, then) {
+  openSheet(`<h3>شما کدام هستید؟</h3><p class="small">فقط یک بار؛ برای نشان دادن گروه خودتان و پیام «رسیدم».</p>
+    <div class="btns">${ppl.map((n, i) => `<button class="btn alt" data-me="${i}">${esc(n)}</button>`).join('')}</div>`);
+  $$('[data-me]').forEach(b => b.onclick = () => { settings.me = ppl[+b.dataset.me]; saveAll(); closeSheet(); render(); then && then(); });
+}
+function importMeet(raw) {
+  const d = DAYS.find(x => x.id === raw.d); if (!d || !Array.isArray(raw.g)) throw new Error('bad');
+  const p = (Array.isArray(raw.p) ? raw.p : []).map(x => String(x).slice(0, 30)).slice(0, 30);
+  const okM = m => m === 'port' || (typeof m === 'string' && d.places.some(x => x.id === m)) ? m
+    : Array.isArray(m) && m.length === 2 && m.every(v => isFinite(v)) ? m.map(Number) : undefined;
+  const g = raw.g.filter(x => x && (x.k === 'ship' || (TIER[x.k] && d.plans.some(pl => pl.tier === x.k)))).map(x => {
+    const o = { k: x.k, i: (x.i || []).filter(i => Number.isInteger(i) && i >= 0 && i < p.length) };
+    const m = okM(x.m); if (m) o.m = m;
+    if (/^\d\d:\d\d$/.test(x.t || '')) o.t = x.t;
+    if (x.x) o.x = String(x.x).slice(0, 120);
+    return o;
+  });
+  const M = { d: d.id, p, g, a: raw.a ? String(raw.a).slice(0, 30) : '' };
+  meets[d.id] = M; store.set('meets', meets);
+  if (p.length) { settings.people = p; saveAll(); }
+  cur = DAYS.indexOf(d); show('day'); toast('گروه‌ها و قرارها رسید ✓');
+  if (p.length && !p.includes(settings.me)) askMe(p);
 }
 
 /* ---------- sheet & navigation ---------- */
@@ -892,7 +1326,7 @@ function show(v) {
 }
 $$('#tabs button').forEach(b => b.onclick = () => { if (b.dataset.v === 'isl') islJump = true; show(b.dataset.v); });
 function render() {
-  renderDays();
+  renderDays(); cdUpdate();
   ({ day: renderDay, map: renderMap, ret: renderRet, saved: renderSaved, more: renderMore, isl: renderIsl })[view]();
 }
 function net() { const n = $('#net'); n.textContent = navigator.onLine ? 'آنلاین' : 'آفلاین'; n.classList.toggle('off', !navigator.onLine); }
@@ -900,6 +1334,8 @@ addEventListener('online', () => { net(); fetchWx(); }); addEventListener('offli
 addEventListener('hashchange', handleHash);
 
 /* periodic refresh of countdowns */
+setInterval(cdUpdate, 30000);
+$('#cd').onclick = () => show('ret');
 setInterval(() => { if (view === 'day' || view === 'ret') { const y = scrollY; render(); scrollTo(0, y); } }, 60000);
 
 /* ---------- self-updating ----------
@@ -938,5 +1374,5 @@ try { const v = sessionStorage.getItem('jg.view'); if (v) { view = v; sessionSto
 net(); restoreInApp(); render(); handleHash(); fetchWx();
 try { const y = +sessionStorage.getItem('jg.scroll'); if (y) { sessionStorage.removeItem('jg.scroll'); setTimeout(() => scrollTo(0, y), 50); } } catch (e) {}
 locate(() => { if (view === 'day') renderDay(); }, true);
-window.JG = { DAYS, computeReturn, parseLatLon, b64e, b64d, pollText, show };   // for testing
+window.JG = { DAYS, computeReturn, parseLatLon, b64e, b64d, pollText, show, sunsetUTC, dayTiles, climb, resample, meetText, get EL() { return EL; } };   // for testing
 })();

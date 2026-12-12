@@ -188,3 +188,47 @@ figure.noimg{background:linear-gradient(135deg,#8ecae6,#219ebc);min-height:60px;
 .shoe{font-size:13px;margin-top:4px;color:#5d4037}
 #map{height:calc(100vh - 256px - var(--safe-b));height:calc(100dvh - 256px - var(--safe-b))}
 .upd{position:fixed;left:12px;right:12px;bottom:calc(76px + var(--safe-b));z-index:1050;border:0;border-radius:14px;background:#ff6b35;color:#fff;font-weight:800;padding:12px;box-shadow:0 4px 14px #0004;font-size:15px}
+
+/* tools row */
+.tools{display:grid;grid-template-columns:repeat(auto-fit,minmax(88px,1fr));gap:6px;margin-top:10px}
+.tools button{border:1px solid var(--line);background:#fff;border-radius:14px;padding:8px 4px;font-size:13px;font-weight:700;color:var(--navy);line-height:1.4}
+.tools button i{display:block;font-style:normal;font-size:22px}
+/* christmas */
+.hol{margin-top:10px;background:linear-gradient(135deg,#0f5132,#146c43);color:#fff;border-radius:16px;padding:12px 14px}
+.hol b{font-size:16px}.hol p{margin:4px 0 0;font-size:14px;color:#e8f5ee}
+.xm{margin-top:6px;font-size:13px;border-radius:10px;padding:5px 9px;background:#eef7f1;color:#14532d}
+.xm.short{background:#fff4e0;color:#7a4a00}.xm.check{background:#eef3fb;color:#1d3a6b}.xm.closed{background:#fdecea;color:#8a1c12}
+.xmp{display:inline-block;font-size:12px;border-radius:8px;padding:0 6px;margin:2px 0;background:#eef7f1}
+.xmp.closed{background:#fdecea}.xmp.check{background:#eef3fb}.xmp.short{background:#fff4e0}
+/* countdown strip */
+.cd{display:flex;width:calc(100% + 24px);margin:0 -12px;border:0;align-items:center;justify-content:space-between;gap:8px;background:#2a9d8f;color:#fff;font-weight:800;font-size:14px;padding:7px 14px;text-align:right;line-height:1.5}
+.cd[hidden]{display:none}.cd.calm{background:#13315c}.cd.warn{background:#e9a23b;color:#1d2b3a}.cd.danger{background:#d62828;animation:cdp 1.6s infinite}
+.cd b{font-size:18px}
+@keyframes cdp{50%{background:#a4161a}}
+/* taxi card */
+.taxicard{background:#fff;border:3px solid var(--navy);border-radius:16px;padding:16px;direction:ltr;text-align:left;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+.taxicard .tc-a{font-size:20px;color:var(--mute)}.taxicard .tc-b{font-size:28px;font-weight:800;line-height:1.25;margin:6px 0;color:var(--navy)}.taxicard .tc-c{font-size:17px}
+.taxicard.full{position:fixed;inset:0;z-index:3000;border:0;border-radius:0;display:flex;flex-direction:column;justify-content:center;padding:28px}
+.taxicard.full .tc-a{font-size:28px}.taxicard.full .tc-b{font-size:44px}.taxicard.full .tc-c{font-size:24px}
+/* phrases */
+.phr{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.ph{position:relative;display:grid;grid-template-columns:1fr;text-align:right;border:1px solid var(--line);background:#fff;border-radius:12px;padding:8px 12px 8px 40px}
+.ph .ph-f{font-size:13px;color:var(--mute)}.ph .ph-o{direction:ltr;text-align:left;font-size:18px;font-weight:800;color:var(--navy);font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+.ph .ph-p{font-size:14px;color:#7a4a00}.ph i{position:absolute;left:10px;top:50%;transform:translateY(-50%);font-style:normal;font-size:20px}
+/* sos */
+.btn.sosb{display:block;text-align:center;background:#d62828;color:#fff;font-size:18px;padding:12px;border-radius:14px;margin-top:6px;text-decoration:none;font-weight:800}
+.erh{margin-top:6px;padding-top:6px;border-top:1px dashed var(--line)}.erh .ltr{font-weight:700}
+/* hills */
+.trans.hill{color:#8a4b00}
+/* groups & meetings */
+.meet{margin-top:10px;background:#fff;border-radius:16px;padding:12px 14px;box-shadow:0 1px 3px #0001}
+.meet h3{margin:0 0 6px;font-size:16px}
+.mg{border-right:5px solid var(--c);background:#f8f6f1;border-radius:10px;padding:6px 10px;margin-top:6px}
+.mg.mine{background:#fff3e8;box-shadow:0 0 0 2px #ff6b35 inset}
+.mg-h{font-weight:800;color:var(--c)}.you{background:#ff6b35;color:#fff;border-radius:8px;padding:0 6px;font-size:12px}
+.mt-people{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.mt-p{display:flex;flex-direction:column;background:#f8f6f1;border-radius:10px;padding:6px 8px}
+.mt-p select{margin-top:2px}
+.mt-g{background:#f8f6f1;border-radius:10px;padding:8px;margin-top:8px}
+.mt-g input[type=text]{width:100%;margin-top:4px}
+.meetpin{width:30px;height:30px;border-radius:50%;background:var(--c);border:3px solid #fff;box-shadow:0 1px 4px #0006;display:flex;align-items:center;justify-content:center;font-size:15px}

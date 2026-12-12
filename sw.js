@@ -1,11 +1,11 @@
 /* جزیره‌گرد service worker: app shell cache-first; map tiles & photos cached as viewed */
-const V = 'jg-2026-12-12b';
+const V = 'jg-2026-12-12c';
 const SHELL = ['./', 'index.html', 'app.css', 'app.js', 'data.js', 'islands.js', 'maps.js', 'manifest.webmanifest',
   'vendor/leaflet.js', 'vendor/leaflet.css', 'vendor/images/marker-icon.png', 'vendor/images/marker-shadow.png', 'vendor/images/layers.png',
   'fonts/vazirmatn-arabic-400-normal.woff2', 'fonts/vazirmatn-arabic-700-normal.woff2', 'fonts/vazirmatn-arabic-800-normal.woff2',
   'fonts/vazirmatn-latin-400-normal.woff2', 'fonts/vazirmatn-latin-700-normal.woff2',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
-const TILES = 'jg-tiles', PHOTOS = 'jg-photos', MAX_TILES = 4000;
+const TILES = 'jg-tiles', PHOTOS = 'jg-photos', MAX_TILES = 9000;
 self.addEventListener('install', e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('jg-2') && k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim()));
@@ -13,8 +13,8 @@ self.addEventListener('activate', e => {
 async function trim(name, max) { const c = await caches.open(name); const ks = await c.keys(); for (let i = 0; i < ks.length - max; i++) await c.delete(ks[i]); }
 async function runtime(req, name) {
   const c = await caches.open(name);
-  const hit = await c.match(req);
-  const net = fetch(req).then(r => { if (r && (r.ok || r.type === 'opaque')) { c.put(req, r.clone()); if (name === TILES && Math.random() < .02) trim(TILES, MAX_TILES); } return r; }).catch(() => hit);
+  const hit = await c.match(req, { ignoreVary: true });
+  const net = fetch(req).then(r => { if (r && (r.ok || r.type === 'opaque')) { c.put(req, r.clone()); if (name === TILES && Math.random() < .01) trim(TILES, MAX_TILES); } return r; }).catch(() => hit);
   return hit || net;
 }
 self.addEventListener('fetch', e => {
