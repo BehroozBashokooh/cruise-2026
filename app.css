@@ -232,3 +232,57 @@ figure.noimg{background:linear-gradient(135deg,#8ecae6,#219ebc);min-height:60px;
 .mt-g{background:#f8f6f1;border-radius:10px;padding:8px;margin-top:8px}
 .mt-g input[type=text]{width:100%;margin-top:4px}
 .meetpin{width:30px;height:30px;border-radius:50%;background:var(--c);border:3px solid #fff;box-shadow:0 1px 4px #0006;display:flex;align-items:center;justify-content:center;font-size:15px}
+
+/* story of the islands */
+.geo-cta{display:block;width:100%;text-align:right;border:0;border-radius:16px;padding:12px 14px;margin:10px 0;background:linear-gradient(135deg,#7a1f0f,#d1495b 60%,#ff7b39);color:#fff;box-shadow:0 2px 8px #0002}
+.geo-cta b{display:block;font-size:17px}.geo-cta span{font-size:13px;opacity:.92}
+.geo-h h1{margin:8px 0 2px;font-size:24px}.geo-h p{margin:4px 0 8px;color:var(--mute)}
+.gcard{background:#fff;border-radius:16px;padding:12px;margin:12px 0;box-shadow:0 1px 3px #0001;scroll-margin-top:110px}
+.gcard h2{font-size:17px;margin:0 0 6px}.gcard>p{font-size:14px;margin:0 0 8px}
+.gsvg{display:block;width:100%;height:auto;border-radius:12px;background:#bfe1ec;touch-action:manipulation;user-select:none}
+.gsvg text{font-family:Vazirmatn,system-ui,sans-serif;direction:rtl}
+.gsvg .sea{fill:#bfe1ec}.gsvg .afr{fill:#e7d7b0;stroke:#c8b183;stroke-width:.6}
+.gsvg .ip{fill:#8a6a50;stroke:#4b372a;stroke-width:.6;transition:opacity .3s;cursor:pointer}
+.gsvg .ip.full{fill:#b49b7c}
+.gsvg .smt{fill:none;stroke:#2f6f9f;stroke-width:1.4;stroke-dasharray:2 2}
+.gsvg .ilbl{font-size:8.5px;font-weight:800;fill:#1d2b3a;pointer-events:none;transition:opacity .3s}
+.gsvg .iage{font-size:6.8px;font-weight:700;fill:#5b4636;pointer-events:none}
+.gsvg .inset rect{fill:#d4ecf3;stroke:#8fb9c7;stroke-dasharray:3 2}
+.gsvg .route{fill:none;stroke:#ff6b35;stroke-width:1.6;stroke-dasharray:5 4;transition:opacity .6s}
+.gsvg .yr{font-size:12px;font-weight:800;fill:#0b2545}
+.gsvg .pulse{animation:gpulse 1.8s ease-in-out infinite}
+@keyframes gpulse{50%{opacity:.55}}
+.gsvg .epin{cursor:pointer;opacity:.15;transition:opacity .3s}.gsvg .epin.on{opacity:1}
+.gsvg .epin .pc{fill:#d62828;stroke:#fff;stroke-width:1.2}.gsvg .epin .pr{fill:#ff7b39;opacity:0}
+.gsvg .epin.live .pr{opacity:.55;animation:gpulse .9s infinite}
+.gsvg .plbl{font-size:7px;font-weight:800;fill:#7a1f0f}
+.gctl{display:flex;align-items:center;gap:10px;margin-top:8px}
+.gctl input[type=range]{flex:1;accent-color:#d1495b}
+.gplay{width:42px;height:42px;border-radius:50%;border:0;background:#d1495b;color:#fff;font-size:18px;flex:none}
+.gends{display:flex;justify-content:space-between;direction:ltr;font-size:12px;color:var(--mute);padding:0 4px 0 56px}
+.gcap{font-size:14px;min-height:42px;margin:6px 0;color:#1d2b3a}
+.ginfo{background:#f8f6f1;border-radius:12px;padding:8px 10px;margin-top:8px;font-size:14px}
+.ginfo p{margin:4px 0}
+.dots{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.dots button{width:34px;height:34px;border-radius:50%;border:1px solid var(--line);background:#fff;font-weight:800}
+.dots button.on{background:#0b2545;color:#fff}
+.evs{position:relative;padding-right:14px;border-right:3px solid #e8e1d4;margin-top:8px}
+.ev{position:relative;background:#f8f6f1;border-radius:12px;padding:8px 10px;margin:8px 0}
+.ev::before{content:'';position:absolute;right:-22px;top:14px;width:11px;height:11px;border-radius:50%;background:var(--evc,#999);border:2px solid #fff}
+.ev summary{cursor:pointer;list-style:none}.ev summary::-webkit-details-marker{display:none}
+.ev-y{display:block;font-size:12px;font-weight:800;color:var(--evc,#666)}
+.ev p{font-size:14px;margin:6px 0}
+.c-geo{--evc:#8a6a50}.c-nat{--evc:#2a9d8f}.c-hum{--evc:#3a5a98}.c-vol{--evc:#d62828}
+/* friends' locations */
+.peer{display:flex;gap:10px;align-items:flex-start;background:#f8f6f1;border-radius:12px;padding:8px;margin-top:6px}
+.peer.old{opacity:.6}
+.pav{flex:none;width:34px;height:34px;border-radius:50%;background:var(--c);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800}
+.pb{flex:1;min-width:0}
+.ppin{position:relative;width:30px;height:30px;border-radius:50%;background:var(--c);border:3px solid #fff;box-shadow:0 1px 4px #0006;color:#fff;font-weight:800;display:flex;align-items:center;justify-content:center;font-size:14px}
+.ppin.old{opacity:.55}
+.ppin span{position:absolute;top:30px;left:50%;transform:translateX(-50%);white-space:nowrap;background:#fff;color:#1d2b3a;font-size:11px;padding:0 5px;border-radius:6px;box-shadow:0 1px 2px #0003}
+.shipcount{background:#0b2545;color:#fff;border-radius:10px;padding:1px 6px;font-size:12px;font-weight:800;white-space:nowrap;box-shadow:0 1px 3px #0005}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.chips .chip{border:1px solid var(--line);background:#fff;border-radius:999px;padding:4px 10px;font-size:13px}
+#sheet textarea{width:100%;font:inherit;border:1px solid var(--line);border-radius:10px;padding:8px}
+.gsvg .hit{fill:transparent;cursor:pointer}

@@ -391,6 +391,8 @@ function bindCommon(root) {
   $$('[data-vote]', root).forEach(b => b.onclick = () => tgVote(day()));
   $$('[data-tool]', root).forEach(b => b.onclick = () => tool(b.dataset.tool));
   $$('[data-meetmap]', root).forEach(b => b.onclick = () => { meetFocus = b.dataset.meetmap; show('map'); });
+  $$('[data-day]', root).forEach(b => b.onclick = () => { const i = DAYS.findIndex(x => x.id === b.dataset.day); if (i < 0) return; closeSheet(); cur = i; store.set('day', cur); show('day'); });
+  $$('[data-goplace]', root).forEach(b => b.onclick = () => { const [p, d] = placeById(b.dataset.goplace); if (!p) return; closeSheet(); cur = DAYS.indexOf(d); store.set('day', cur); focusId = p.id; show('map'); });
 }
 
 /* ---------- MAP view ---------- */
@@ -415,6 +417,7 @@ function initMap() {
   if (!navigator.onLine) landLayer.addTo(map);
   addEventListener('offline', () => { if (!map.hasLayer(landLayer)) landLayer.addTo(map); });
   layers = L.layerGroup().addTo(map);
+  $('#ppl-fab').onclick = openPeople;
   $('#locate').onclick = () => locate(m => { drawMe(); map.setView([m.lat, m.lon], Math.max(map.getZoom(), 15)); });
   $('#fitall').onclick = () => fitDay();
 }
@@ -462,6 +465,7 @@ function renderMap() {
   custom.filter(c => c.day === d.id && c.lat).forEach(p => {
     L.marker([p.lat, p.lon], { icon: pinIcon(CATHEX.mine, '📌') }).addTo(layers).bindPopup(popupHtml(p, d), { maxWidth: 260 })._pid = p.id;
   });
+  drawPeers();
   const MT = meets[d.id];
   if (MT && MT.g) MT.g.forEach(g => {
     const ll = meetLL(d, g); if (!ll) return;
@@ -748,6 +752,8 @@ function handleHash() {
     if (h.startsWith('p=')) { const [p, d] = placeById(h.slice(2)); if (p) { cur = DAYS.indexOf(d); focusId = p.id; show('map'); } return; }
     if (h.startsWith('tg=')) { const t = b64d(h.slice(3)); if (t && t.t && t.c) { TG = t; store.set('tg', TG); toast(`به گروه «${t.n || ''}» وصل شد ✓`); show('more'); } return; }
     if (h.startsWith('meet=')) { importMeet(b64d(h.slice(5))); return; }
+    if (h.startsWith('loc=')) { locJoin(b64d(h.slice(4))); return; }
+    if (h === 'geo') { show('geo'); return; }
     if (h.startsWith('add=')) { const it = unslim(b64d(h.slice(4))); confirmImport([it], []); return; }
     if (h.startsWith('list=')) { const pk = b64d(h.slice(5)); confirmImport((pk.c || []).map(unslim), (pk.s || []).filter(id => placeById(id)[0])); return; }
   } catch (e) { toast('لینک قابل خواندن نیست'); }
@@ -772,7 +778,7 @@ function img(ph, cls) {
 function renderIsl() {
   const I = window.ISLANDS || [];
   const curIsl = I.find(x => x.days.includes(day().id));
-  $('#v-isl').innerHTML = `<div class="filters" id="isl-nav">${I.map(x => `<button data-isl="${x.id}" class="${curIsl && curIsl.id === x.id ? 'on' : ''}">${esc(x.fa)}</button>`).join('')}</div>` +
+  $('#v-isl').innerHTML = `<button class="geo-cta" data-go="geo"><b>🌋 قصهٔ جزیره‌ها</b><span>از آتش زیر اقیانوس تا امروز: زمین‌شناسی، آتشفشان‌ها، طبیعت و تاریخ، با انیمیشن</span></button><div class="filters" id="isl-nav">${I.map(x => `<button data-isl="${x.id}" class="${curIsl && curIsl.id === x.id ? 'on' : ''}">${esc(x.fa)}</button>`).join('')}</div>` +
   I.map(x => `<article class="isl" id="isl-${x.id}">
     ${img(x.photo, 'hero-ph')}
     <div class="isl-b"><h2>${esc(x.fa)} <span class="ltr small">${esc(x.name)}</span></h2>
@@ -781,8 +787,10 @@ function renderIsl() {
     <h3>✨ دیدنی‌های شاخص</h3>
     ${x.high.map(h => `<div class="hl">${h.photo ? img(h.photo) : ''}<b class="ltr">${esc(h.t)}</b><p>${esc(h.d)}</p></div>`).join('')}
     <h3>🍽 چه بخوریم</h3><p>${esc(x.food)}</p>
+    <button class="btn sm alt" data-go="geo">🌋 زمین‌شناسی و تاریخ جزیره‌ها</button>
     <div class="srcs">📚 منابع: ${x.src.map(([t, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(t)}</a>`).join(' · ')}</div>
     </div></article>`).join('') + '<p class="small" style="text-align:center">عکس‌ها از Wikimedia Commons با مجوز آزاد؛ نام عکاس و مجوز زیر هر عکس است. عکس‌ها با اینترنت بار می‌شوند و بعد از یک بار دیدن آفلاین هم می‌مانند.</p>';
+  bindCommon($('#v-isl'));
   $$('#isl-nav button').forEach(b => b.onclick = () => { const el = $('#isl-' + b.dataset.isl); el && el.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
   $$('[data-gotoday]').forEach(b => b.onclick = () => { cur = DAYS.findIndex(d => d.id === b.dataset.gotoday); store.set('day', cur); show('day'); });
   if (curIsl && islJump) { islJump = false; setTimeout(() => { const el = $('#isl-' + curIsl.id); el && el.scrollIntoView({ block: 'start' }); }, 30); }
@@ -883,6 +891,8 @@ function renderMore() {
 
   <div class="card"><h3>🧰 ابزارهای ${fa('روز ' + day().n)} · ${esc(day().sea ? 'دریا' : day().islandFa)}</h3>${toolsRow(day()) || '<p class="small">امروز ابزاری لازم نیست.</p>'}</div>
 
+  <button class="geo-cta" data-go="geo"><b>🌋 قصهٔ جزیره‌ها</b><span>زمین‌شناسی، آتشفشان‌ها، طبیعت و تاریخ، با انیمیشن</span></button>
+
   <h2 class="sec">💡 نکته‌های مهم</h2>
   ${TIPS.map(x => `<div class="tip"><b>${esc(x.t)}</b>${esc(x.d)}</div>`).join('')}
 
@@ -966,11 +976,13 @@ function toolsRow(d) {
   if (!d.sea) t.push(['phr', '🗣', 'عبارت‌ها'], ['sos', '🆘', 'اضطراری']);
   if (d.map && d.plans.length) t.push(['dl', '📥', dlDone(d) ? 'نقشه آفلاین ✓' : 'نقشهٔ آفلاین']);
   if (d.plans.length && !d.sea) t.push(['meet', '👥', 'گروه‌ها و قرار']);
-  return t.length ? `<div class="tools">${t.map(([k, i, l]) => `<button data-tool="${k}"><i>${i}</i>${l}</button>`).join('')}</div>` : '';
+  if (!d.last) t.push(['ppl', '', '']);
+  if (d.sea) t.push(['geo', '🌋', 'قصهٔ جزیره‌ها']);
+  return t.length ? `<div class="tools">${t.map(([k, i, l]) => `<button data-tool="${k}">${k === 'ppl' ? toolLabel('ppl') : `<i>${i}</i>${l}`}</button>`).join('')}</div>` : '';
 }
 function tool(k, d) {
   d = d || day();
-  ({ taxi: () => openTaxi(d), phr: () => openPhrases(d), sos: () => openSos(d), dl: () => downloadDay(d), meet: () => openMeetEditor(d), back: () => sendBack(d) })[k]();
+  ({ taxi: () => openTaxi(d), phr: () => openPhrases(d), sos: () => openSos(d), dl: () => downloadDay(d), meet: () => openMeetEditor(d), back: () => sendBack(d), ppl: () => openPeople(), geo: () => show('geo') })[k]();
 }
 
 /* ---------- speech ----------
@@ -1333,6 +1345,495 @@ function importMeet(raw) {
   if (p.length && !p.includes(settings.me)) askMe(p);
 }
 
+
+/* ======================================================================
+   STORY OF THE ISLANDS: interactive geology & history (data in geo.js)
+   ====================================================================== */
+const GX = (lon, lat) => [(lon + 18.3) * 0.88 * 100, (29.45 - lat) * 100];
+const GG = () => window.GEO || { shapes: {}, cent: {}, isl: {}, cap: [], stages: [], eru: [], steps: [], ev: [], sources: [] };
+const HOT_KS = ['fuerteventura', 'lanzarote', 'grancanaria', 'tenerife', 'gomera', 'palma', 'hierro'];
+const HOT_LBL = { hierro: [0, 26], gomera: [0, 27], palma: [0, 38], tenerife: [-6, -38], grancanaria: [0, 40], fuerteventura: [-60, 22], lanzarote: [44, 4] };
+const MAD_C = [28.6, 31.7], FUNCHAL_IN = [31, 40];
+const gs = { t: 25, hotPlay: false, life: 1, lifePlay: false, yr: 2026, yrPlay: false, ep: 4, epPlay: false, cat: 'all', last: 0 };
+let geoRAF = null;
+const tFromU = u => 25 * Math.pow(1 - u, 1.6), uFromT = t => 1 - Math.pow(Math.max(0, t) / 25, 1 / 1.6);
+
+function geoIslands(full, cls) {
+  const G = GG(), S = G.shapes, C = G.cent;
+  return HOT_KS.map(k => {
+    const c = C[k], l = HOT_LBL[k], I = G.isl[k];
+    return `<g class="hi" data-hk="${k}"><circle class="hit" cx="${c[0]}" cy="${c[1]}" r="${k === 'tenerife' || k === 'fuerteventura' || k === 'grancanaria' ? 30 : 20}"/><circle class="smt" cx="${c[0]}" cy="${c[1]}" r="0"/><path class="ip ${cls || ''}" d="${S[k]}"/>
+      <text class="ilbl" x="${c[0] + l[0]}" y="${c[1] + l[1]}" text-anchor="middle">${esc(I.fa)}${full ? '' : `<tspan class="iage" x="${c[0] + l[0]}" dy="9">${esc(I.ageFa.replace('حدود ', '').replace(' روی خشکی', ''))}</tspan>`}</text></g>`;
+  }).join('');
+}
+function geoInset(extra) {
+  const S = GG().shapes;
+  return `<g class="inset"><rect x="3" y="3" width="160" height="56" rx="6"/><g class="hi" data-hk="madeira"><circle class="hit" cx="${MAD_C[0]}" cy="${MAD_C[1]}" r="22"/><circle class="smt" cx="${MAD_C[0]}" cy="${MAD_C[1]}" r="0"/><path class="ip" d="${S.madeira}"/></g>
+    <text class="ilbl" x="118" y="28" text-anchor="middle">مادیرا</text><text class="iage" x="118" y="39" text-anchor="middle">${extra || '۴۵۰ کیلومتر شمال'}</text></g>`;
+}
+function hotSvg() {
+  const S = GG().shapes;
+  const P = (lo, la) => GX(lo, la).map(v => v.toFixed(1)).join(',');
+  const route = `M${P(-16.244, 28.47)} L${P(-13.857, 28.4965)} L${FUNCHAL_IN.join(',')} L${P(-13.528, 28.9665)} L${P(-15.4265, 28.1415)} L${P(-17.764, 28.6795)} L${P(-16.244, 28.47)}`;
+  return `<svg viewBox="0 0 502 200" class="gsvg" id="hot-svg">
+    <defs><radialGradient id="g-pl"><stop offset="0" stop-color="#ffe066" stop-opacity=".95"/><stop offset=".45" stop-color="#ff7b39" stop-opacity=".55"/><stop offset="1" stop-color="#ff3b00" stop-opacity="0"/></radialGradient></defs>
+    <rect width="502" height="200" class="sea"/>
+    <path d="${S.africa}" class="afr"/><text x="470" y="186" class="ilbl" text-anchor="middle">آفریقا</text>
+    <circle id="hot-pl" cx="0" cy="0" r="30" fill="url(#g-pl)" class="pulse"/>
+    ${geoIslands(false)}${geoInset()}
+    <path id="hot-route" d="${route}" class="route"/>
+    <text id="hot-yr" x="300" y="20" text-anchor="middle" class="yr"></text>
+  </svg>`;
+}
+function hotUpdate() {
+  const G = GG(), t = gs.t, C = G.cent, svg = $('#hot-svg'); if (!svg) return;
+  const track = [[25, [430, 128]], [20.6, C.fuerteventura], [14.5, C.grancanaria], [11.9, C.tenerife], [11, C.gomera], [1.7, C.palma], [1.1, C.hierro], [0, [12, 192]]];
+  let pos = track[track.length - 1][1];
+  for (let i = 0; i < track.length - 1; i++) { const [a, pa] = track[i], [b, pb] = track[i + 1]; if (t <= a && t >= b) { const f = (a - t) / (a - b); pos = [pa[0] + (pb[0] - pa[0]) * f, pa[1] + (pb[1] - pa[1]) * f]; break; } }
+  const pl = $('#hot-pl'); pl.setAttribute('cx', pos[0].toFixed(1)); pl.setAttribute('cy', pos[1].toFixed(1));
+  $$('#hot-svg .hi').forEach(g => {
+    const k = g.dataset.hk, a = G.isl[k].age, c = k === 'madeira' ? MAD_C : C[k];
+    const ring = g.querySelector('.smt'), path = g.querySelector('.ip'), lbl = g.querySelector('.ilbl');
+    if (t > a + 2.5) { ring.setAttribute('r', 0); path.style.opacity = 0; if (lbl) lbl.style.opacity = 0; return; }
+    if (t > a) { ring.setAttribute('r', (4 + (a + 2.5 - t) / 2.5 * 12).toFixed(1)); ring.style.opacity = .8; path.style.opacity = 0; if (lbl) lbl.style.opacity = .5; return; }
+    const s = Math.min(1, (a - t) / 1.2), sc = 0.3 + 0.7 * s;
+    ring.style.opacity = 0; path.style.opacity = 1;
+    path.setAttribute('transform', `translate(${c[0]} ${c[1]}) scale(${sc.toFixed(3)}) translate(${-c[0]} ${-c[1]})`);
+    if (lbl) lbl.style.opacity = 1;
+  });
+  $('#hot-route').style.opacity = t < 0.3 ? 1 : 0;
+  $('#hot-yr').textContent = t < 0.05 ? 'امروز' : `${fa(t < 2 ? t.toFixed(2) : t.toFixed(1)).replace('.', '٫')} میلیون سال پیش`;
+  const cap = [...G.cap].reverse().find(c => t <= c[0]) || G.cap[0];
+  $('#hot-cap').textContent = cap ? cap[1] : '';
+  const r = $('#hot-t'); if (r && document.activeElement !== r) r.value = Math.round(uFromT(t) * 1000);
+}
+function geoIslInfo(k) {
+  const I = GG().isl[k]; if (!I) return;
+  $('#hot-info').innerHTML = `<b>${esc(I.fa)}</b> · سن قدیمی‌ترین سنگ‌ها روی خشکی: ${esc(I.ageFa)}<p>${bidi(I.note)}</p>${I.d ? `<button class="btn sm alt" data-day="${I.d}">برنامهٔ ${fa('روز ' + DAYS.find(x => x.id === I.d).n)} ←</button>` : ''}`;
+  bindCommon($('#hot-info'));
+}
+
+/* life cycle cross-section */
+function lifeParams(s) {
+  const St = GG().stages, i = Math.min(St.length - 2, Math.floor(s)), f = Math.min(1, s - i);
+  return St[i].p.map((v, j) => v + (St[i + 1].p[j] - v) * f);
+}
+function lifePath(s) {
+  const [peak, W, cone, col, rough, sc] = lifeParams(s);
+  let d = 'M0,210', top = -1e9;
+  for (let x = 0; x <= 360; x += 3) {
+    const u = (x - 180) / (115 * W), bell = Math.exp(-u * u * 2.2);
+    let h = -95 + (peak + 95) * bell + cone * Math.exp(-((u / 0.12) ** 2))
+      - col * 32 * Math.exp(-(((u - 0.42) / 0.15) ** 2))
+      + sc * 11 * (Math.exp(-(((u + 0.33) / 0.05) ** 2)) + Math.exp(-(((u - 0.22) / 0.045) ** 2)) + 0.7 * Math.exp(-(((u - 0.02) / 0.04) ** 2)));
+    if (h > -8) h -= rough * 10 * Math.pow(Math.abs(Math.sin(x * 0.19 + 1.4 * Math.sin(x * 0.05))), 3) * Math.sqrt(bell);
+    top = Math.max(top, h);
+    d += ` L${x},${(112 - h).toFixed(1)}`;
+  }
+  return { d: d + ' L360,210 Z', top };
+}
+function lifeSvg() {
+  return `<svg viewBox="0 0 360 210" class="gsvg" id="life-svg">
+    <defs><linearGradient id="g-sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#cfe8f5"/><stop offset="1" stop-color="#eef7fb"/></linearGradient>
+      <linearGradient id="g-rock" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8a6a50"/><stop offset="1" stop-color="#4b372a"/></linearGradient>
+      <linearGradient id="g-plume" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#ff3b00" stop-opacity=".9"/><stop offset="1" stop-color="#ffb000" stop-opacity=".2"/></linearGradient></defs>
+    <rect width="360" height="112" fill="url(#g-sky)"/><rect y="112" width="360" height="98" fill="#2f6f9f"/>
+    <path id="life-plume" d="M168,210 L192,210 L186,120 L174,120 Z" fill="url(#g-plume)"/>
+    <g id="life-blobs">${[0, 1, 2, 3].map(i => `<circle r="${3 + (i % 2)}" cx="180" cy="210" fill="#ffcf4d"/>`).join('')}</g>
+    <path id="life-isl" fill="url(#g-rock)" stroke="#3b2a20" stroke-width=".8"/>
+    <rect y="112" width="360" height="98" fill="#2f6f9f" opacity=".42" pointer-events="none"/>
+    <line x1="0" x2="360" y1="112" y2="112" stroke="#fff" stroke-width="1" stroke-dasharray="4 3" opacity=".8"/>
+    <text x="40" y="108" class="ilbl" text-anchor="middle">سطح دریا</text>
+    <circle id="life-glow" cx="180" cy="100" r="6" fill="#ffb000"/>
+    <g id="life-puffs">${[0, 1, 2].map(() => '<circle r="5" fill="#9aa3ab"/>').join('')}</g>
+    <text x="180" y="204" class="ilbl" text-anchor="middle" fill="#fff">نقطهٔ داغ گوشته</text>
+  </svg>`;
+}
+function lifeUpdate(redrawText) {
+  const s = gs.life, St = GG().stages; if (!$('#life-svg')) return;
+  const { d, top } = lifePath(s);
+  $('#life-isl').setAttribute('d', d);
+  const act = lifeParams(s)[6];
+  $('#life-plume').style.opacity = act * 0.9;
+  $('#life-plume').setAttribute('d', `M168,210 L192,210 L186,${(118 - Math.min(top, 0) * 0.6).toFixed(0)} L174,${(118 - Math.min(top, 0) * 0.6).toFixed(0)} Z`);
+  $('#life-glow').setAttribute('cy', (112 - top + 2).toFixed(1)); $('#life-glow').style.opacity = top > 0 && act > 0.4 ? 1 : 0;
+  gs.lifeTop = top; gs.lifeAct = act;
+  const i = Math.min(St.length - 1, Math.round(s));
+  if (redrawText || gs.lifeShown !== i) {
+    gs.lifeShown = i; const S = St[i];
+    $('#life-t').innerHTML = `<b>${fa(i + 1)} · ${esc(S.t)}</b><p>${bidi(S.d)}</p><div class="btns">${S.ex.map(([t, dd, pid]) => pid ? `<button class="btn sm alt" data-goplace="${pid}">📍 ${bidi(t)}</button>` : dd ? `<button class="btn sm alt" data-day="${dd}">${bidi(t)} ←</button>` : `<span class="chip">${bidi(t)}</span>`).join('')}</div>`;
+    bindCommon($('#life-t'));
+    $$('#life-dots button').forEach((b, j) => b.classList.toggle('on', j === i));
+  }
+  const r = $('#life-r'); if (r && document.activeElement !== r) r.value = Math.round(s * 100);
+}
+
+/* historical eruptions map */
+function eruSvg() {
+  const E = GG().eru;
+  return `<svg viewBox="0 0 502 200" class="gsvg" id="eru-svg"><rect width="502" height="200" class="sea"/><path d="${GG().shapes.africa}" class="afr"/>
+    ${geoIslands(true, 'full')}${geoInset('آخرین فوران: ۶٬۸۵۰ سال پیش')}
+    ${E.map((e, i) => { const [x, y] = GX(e[3], e[4]); return `<g class="epin" data-ei="${i}"><circle class="pr" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="9"/><circle class="pc" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.6"/>${e[10] ? `<text x="${x.toFixed(1)}" y="${(y - 7).toFixed(1)}" text-anchor="middle" class="plbl">${fa(e[0])}</text>` : ''}</g>`; }).join('')}
+    <text id="eru-yr" x="300" y="20" text-anchor="middle" class="yr"></text></svg>`;
+}
+function eruUpdate(sel) {
+  const E = GG().eru, y = gs.yr; if (!$('#eru-svg')) return;
+  $$('#eru-svg .epin').forEach(g => { const e = E[+g.dataset.ei]; g.classList.toggle('on', y >= e[0]); g.classList.toggle('live', y >= e[0] && y <= e[1] + 1); });
+  $('#eru-yr').textContent = fa(Math.round(y));
+  const last = sel != null ? E[sel] : [...E].reverse().find(e => e[0] <= y);
+  $('#eru-cap').innerHTML = last ? `<b>${fa(last[0])}${last[1] !== last[0] ? '–' + fa(last[1]) : ''} · <bdi>${esc(last[2])}</bdi></b> · ${esc(last[5])}${last[6] ? ` · ${fa(last[6])} روز` : ''}<p>${bidi(last[7])}</p>${last[8] ? `<button class="btn sm alt" data-goplace="${last[8]}">📍 روی نقشهٔ روز ${fa(DAYS.find(x => x.id === last[9]).n)}</button>` : ''}`
+    : '<p class="small">از سال ۱۴۸۰ تا امروز؛ دکمهٔ پخش را بزنید یا روی نقطه‌ها بزنید.</p>';
+  bindCommon($('#eru-cap'));
+  const r = $('#eru-r'); if (r && document.activeElement !== r) r.value = Math.round(y);
+}
+
+/* eruption cross-section */
+function volSvg() {
+  const fp = [...Array(16)].map(() => '<circle r="2.2" fill="#ffb000"/>').join('');
+  return `<svg viewBox="0 0 360 210" class="gsvg" id="vol-svg">
+    <defs><linearGradient id="g-sky2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d7ecf6"/><stop offset="1" stop-color="#f3f8fb"/></linearGradient></defs>
+    <rect width="360" height="210" fill="url(#g-sky2)"/>
+    <g id="vol-ash">${[0, 1, 2, 3, 4].map(() => '<circle r="0" fill="#8c939a" opacity=".55"/>').join('')}</g>
+    <path d="M290,124 L360,124 L360,210 L290,210 Z" fill="#3a7fb0"/>
+    <path d="M0,100 L290,124 L360,168 L360,210 L0,210 Z" fill="#7a5c44"/>
+    <path d="M0,130 L290,150 M0,155 L330,172 M0,180 L360,192" stroke="#5f4635" stroke-width="2" fill="none" opacity=".6"/>
+    <ellipse cx="110" cy="190" rx="58" ry="13" fill="#ff6b35"/><text x="110" y="194" text-anchor="middle" class="ilbl" fill="#fff">مخزن ماگما</text>
+    <g id="vol-quake">${[0, 1, 2].map(() => '<circle cx="110" cy="150" r="0" fill="none" stroke="#fff" stroke-width="1.2"/>').join('')}</g>
+    <line id="vol-dike" x1="110" y1="178" x2="110" y2="109" stroke="#ff8c42" stroke-width="5" stroke-linecap="round" stroke-dasharray="69" stroke-dashoffset="69"/>
+    <path id="vol-cone" fill="#3d2f27"/>
+    <path id="vol-flow" d="M128,104 C170,108 220,114 262,120 S288,124 300,126" stroke="#ff5a1f" stroke-width="5" fill="none" stroke-linecap="round" stroke-dasharray="180" stroke-dashoffset="180"/>
+    <ellipse id="vol-delta" cx="300" cy="126" rx="0" ry="3" fill="#3d2f27"/>
+    <g id="vol-fount">${fp}</g>
+  </svg>`;
+}
+function volUpdate(now) {
+  if (!$('#vol-svg')) return;
+  const p = gs.ep, cl = v => Math.max(0, Math.min(1, v));
+  const p1 = cl(p), p2 = cl(p - 1), p3 = cl(p - 2), p4 = cl(p - 3);
+  $('#vol-dike').setAttribute('stroke-dashoffset', (69 * (1 - p1)).toFixed(1));
+  const ch = 34 * p3 + 4 * p2;
+  $('#vol-cone').setAttribute('d', ch > 0.5 ? `M${110 - 34 * (0.3 + 0.7 * p3)},109 L104,${109 - ch} L116,${109 - ch} L${110 + 34 * (0.3 + 0.7 * p3)},109 Z` : '');
+  $('#vol-flow').setAttribute('stroke-dashoffset', (180 * (1 - p4)).toFixed(1));
+  $('#vol-delta').setAttribute('rx', (14 * cl((p4 - 0.75) * 4)).toFixed(1));
+  const t = (now || 0) / 1000;
+  $$('#vol-quake circle').forEach((c, i) => { const ph = (t * 0.8 + i / 3) % 1; c.setAttribute('r', (ph * 26).toFixed(1)); c.style.opacity = p < 1.2 && p > 0.05 ? (1 - ph) * 0.9 : 0; });
+  const top = 109 - ch;
+  $$('#vol-fount circle').forEach((c, i) => { const ph = (t * 1.1 + i / 16) % 1, ang = (i * 37 % 60 - 30) * Math.PI / 180, v = 26 + (i * 13 % 20);
+    c.setAttribute('cx', (110 + Math.sin(ang) * v * ph * 1.2).toFixed(1)); c.setAttribute('cy', (top - v * 1.6 * ph + 60 * ph * ph).toFixed(1)); c.style.opacity = p > 1.3 ? (1 - ph) : 0; });
+  $$('#vol-ash circle').forEach((c, i) => { const g = cl((p - 2) * 1.4); c.setAttribute('cx', 110 + 18 * i + 4 * Math.sin(t + i)); c.setAttribute('cy', top - 30 - 14 * i - 3 * Math.sin(t * 0.7 + i)); c.setAttribute('r', (g * (10 + 4 * i)).toFixed(1)); });
+  const i = Math.min(3, Math.floor(Math.max(0, p - 0.001))), S = GG().steps[i];
+  if (gs.epShown !== i) { gs.epShown = i; $('#vol-t').innerHTML = `<b>${esc(S[0])}</b><p>${bidi(S[1])}</p>`; $$('#vol-dots button').forEach((b, j) => b.classList.toggle('on', j === i)); }
+}
+
+function geoTimeline() {
+  const G = GG(), cats = [['all', 'همه'], ['geo', '🌋 زمین'], ['nat', '🌿 طبیعت'], ['hum', '👥 انسان'], ['vol', '🔥 فوران']];
+  return `<div class="filters" id="ev-f">${cats.map(([k, l]) => `<button data-cat="${k}" class="${gs.cat === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <div class="evs">${G.ev.map(e => `<details class="ev c-${e[1]}" ${gs.cat !== 'all' && gs.cat !== e[1] ? 'hidden' : ''}><summary><span class="ev-y">${esc(e[0])}</span><b>${bidi(e[2])}</b></summary>
+      <p>${bidi(e[3])}</p>${e[4].length ? `<div class="btns">${e[4].map(([t, dd, pid]) => pid ? `<button class="btn sm alt" data-goplace="${pid}">📍 ${bidi(t)}</button>` : `<button class="btn sm alt" data-day="${dd}">${bidi(t)} ←</button>`).join('')}</div>` : ''}</details>`).join('')}</div>`;
+}
+
+function renderGeo() {
+  const G = GG(), el = $('#v-geo');
+  el.innerHTML = `<div class="geo">
+    <div class="geo-h"><button class="btn sm alt" data-go="isl">→ جزیره‌ها</button><h1>🌋 قصهٔ جزیره‌ها</h1>
+      <p>چطور از آتشِ زیر اقیانوس جزیره ساخته شد، چه زندگی‌ای در آن جا گرفت و چه کسانی آمدند. روی هر انیمیشن بزنید، بکشید یا دکمهٔ پخش را بزنید.</p>
+      <div class="filters" id="geo-nav"><button data-gs="g-hot">۱ · زادهٔ آتش</button><button data-gs="g-life">۲ · زندگی یک جزیره</button><button data-gs="g-eru">۳ · فوران‌ها</button><button data-gs="g-time">۴ · انسان و طبیعت</button></div></div>
+
+    <section class="gcard" id="g-hot"><h2>۱ · جزیره‌هایی که از نقطهٔ داغ زاده شدند</h2>
+      <p>جزیره‌ها از شرق به غرب جوان‌تر می‌شوند: فوئرتونتورا حدود ۲۰ میلیون سال و ال یرو حدود یک میلیون سال. بیشتر زمین‌شناسان این را نتیجهٔ حرکت بسیار آهستهٔ ورقهٔ آفریقا روی یک «نقطهٔ داغ» در گوشته می‌دانند، هرچند جزئیاتش هنوز بحث است. اینجا جزیره‌ها سر جای امروزشان هستند و نقطهٔ داغ حرکت می‌کند.</p>
+      ${hotSvg()}
+      <div class="gctl"><button class="gplay" id="hot-play">▶</button><input type="range" id="hot-t" min="0" max="1000" value="0" dir="ltr"></div>
+      <div class="gends"><span>۲۵ میلیون سال پیش</span><span>امروز</span></div>
+      <p class="gcap" id="hot-cap"></p><div id="hot-info" class="ginfo"><span class="small">روی هر جزیره بزنید تا سن و قصه‌اش را ببینید.</span></div></section>
+
+    <section class="gcard" id="g-life"><h2>۲ · چرخهٔ زندگی یک جزیرهٔ آتشفشانی</h2>
+      <p>هر جزیره از تولد زیر آب تا پیری چند مرحله را طی می‌کند و جزیره‌های مسیر ما هر کدام در یکی از این مرحله‌ها هستند.</p>
+      ${lifeSvg()}
+      <div class="gctl"><button class="gplay" id="life-play">▶</button><input type="range" id="life-r" min="0" max="500" value="${gs.life * 100}" dir="ltr"></div>
+      <div class="dots" id="life-dots">${G.stages.map((s, i) => `<button data-ls="${i}">${fa(i + 1)}</button>`).join('')}</div>
+      <div id="life-t" class="ginfo"></div></section>
+
+    <section class="gcard" id="g-eru"><h2>۳ · فوران‌های تاریخی روی مسیر ما</h2>
+      <p>از قرن شانزدهم تا امروز ۱۴ فوران در جزایر قناری ثبت شده است: بیشترشان در لا پالما و تنریفه، دو تا در لانزاروته و یکی زیر دریای ال یرو. فوئرتونتورا و گران کاناریا در دوران تاریخی فوران نداشته‌اند.</p>
+      ${eruSvg()}
+      <div class="gctl"><button class="gplay" id="eru-play">▶</button><input type="range" id="eru-r" min="1480" max="2026" value="${gs.yr}" dir="ltr"></div>
+      <div class="gends"><span>۱۴۸۰</span><span>امروز</span></div>
+      <div id="eru-cap" class="ginfo"></div>
+      <h3 style="margin:16px 0 4px">یک فوران چطور پیش می‌رود؟</h3>
+      ${volSvg()}
+      <div class="gctl"><button class="gplay" id="vol-play">▶</button><div class="dots" id="vol-dots">${G.steps.map((s, i) => `<button data-vs="${i}">${fa(i + 1)}</button>`).join('')}</div></div>
+      <div id="vol-t" class="ginfo"></div></section>
+
+    <section class="gcard" id="g-time"><h2>۴ · انسان و طبیعت: خط زمان</h2>
+      <p>روی هر رویداد بزنید تا باز شود؛ دکمه‌های 📍 شما را به همان جا در برنامهٔ سفر می‌برند.</p>
+      ${geoTimeline()}</section>
+
+    <div class="srcs">📚 منابع: ${G.sources.map(([t, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(t)}</a>`).join(' · ')}</div>
+    <p class="small" style="text-align:center">سن‌ها تقریبی‌اند و از قدیمی‌ترین سنگ‌های تاریخ‌گذاری‌شدهٔ روی خشکی می‌آیند؛ پژوهش‌های تازه گاهی آن‌ها را جابه‌جا می‌کنند.</p>
+  </div>`;
+  bindCommon(el);
+  // hotspot
+  $('#hot-t').oninput = e => { gs.hotPlay = false; gs.t = tFromU(e.target.value / 1000); hotUpdate(); setPlay(); };
+  $('#hot-play').onclick = () => { gs.hotPlay = !gs.hotPlay; if (gs.hotPlay && gs.t <= 0.02) gs.t = 25; setPlay(); geoLoop(); };
+  $$('#hot-svg .hi').forEach(g => g.onclick = () => geoIslInfo(g.dataset.hk));
+  // life
+  $('#life-r').oninput = e => { gs.lifePlay = false; gs.life = e.target.value / 100; lifeUpdate(); setPlay(); };
+  $('#life-play').onclick = () => { gs.lifePlay = !gs.lifePlay; if (gs.lifePlay && gs.life >= 4.99) gs.life = 0; setPlay(); geoLoop(); };
+  $$('#life-dots button').forEach(b => b.onclick = () => { gs.lifePlay = false; gs.life = +b.dataset.ls; lifeUpdate(true); setPlay(); });
+  // eruptions
+  $('#eru-r').oninput = e => { gs.yrPlay = false; gs.yr = +e.target.value; eruUpdate(); setPlay(); };
+  $('#eru-play').onclick = () => { gs.yrPlay = !gs.yrPlay; if (gs.yrPlay && gs.yr >= 2025) gs.yr = 1480; setPlay(); geoLoop(); };
+  $$('#eru-svg .epin').forEach(g => g.onclick = () => { gs.yrPlay = false; const e = GG().eru[+g.dataset.ei]; gs.yr = Math.max(gs.yr, e[0]); eruUpdate(+g.dataset.ei); setPlay(); });
+  $$('#vol-dots button').forEach(b => b.onclick = () => { gs.epPlay = false; gs.ep = +b.dataset.vs + 1; setPlay(); });
+  $('#vol-play').onclick = () => { gs.epPlay = !gs.epPlay; if (gs.epPlay && gs.ep >= 3.99) gs.ep = 0; setPlay(); geoLoop(); };
+  // timeline + navigation
+  $$('#ev-f button').forEach(b => b.onclick = () => { gs.cat = b.dataset.cat; $$('#ev-f button').forEach(x => x.classList.toggle('on', x === b)); $$('.ev').forEach(x => x.hidden = gs.cat !== 'all' && !x.classList.contains('c-' + gs.cat)); });
+  $$('#geo-nav button').forEach(b => b.onclick = () => { const s = $('#' + b.dataset.gs); s && s.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+  gs.lifeShown = gs.epShown = null;
+  hotUpdate(); lifeUpdate(true); eruUpdate(); volUpdate(0); setPlay(); geoLoop();
+  if (gs.jump) { const s = $('#' + gs.jump); gs.jump = null; s && setTimeout(() => s.scrollIntoView({ block: 'start' }), 30); }
+}
+function setPlay() {
+  [['hot-play', gs.hotPlay], ['life-play', gs.lifePlay], ['eru-play', gs.yrPlay], ['vol-play', gs.epPlay]].forEach(([id, on]) => { const b = $('#' + id); if (b) b.textContent = on ? '⏸' : '▶'; });
+}
+function geoLoop() { if (!geoRAF) { gs.last = performance.now(); geoRAF = requestAnimationFrame(geoTick); } }
+function geoTick(now) {
+  if (view !== 'geo' || !$('#hot-svg')) { geoRAF = null; return; }
+  const dt = Math.min(0.1, (now - gs.last) / 1000); gs.last = now;
+  if (gs.hotPlay) { const u = Math.min(1, uFromT(gs.t) + dt / 16); gs.t = tFromU(u); if (u >= 1) { gs.t = 0; gs.hotPlay = false; setPlay(); } hotUpdate(); }
+  if (gs.lifePlay) { gs.life = Math.min(5, gs.life + dt / 2.6); if (gs.life >= 5) { gs.lifePlay = false; setPlay(); } lifeUpdate(); }
+  if (gs.yrPlay) { gs.yr = Math.min(2026, gs.yr + dt * 36); if (gs.yr >= 2026) { gs.yrPlay = false; setPlay(); } eruUpdate(); }
+  if (gs.epPlay) { gs.ep = Math.min(4, gs.ep + dt / 3); if (gs.ep >= 4) { gs.epPlay = false; setPlay(); } }
+  // continuous effects
+  const t = now / 1000;
+  if (gs.lifeAct > 0.05) {
+    const top = Math.min(gs.lifeTop, 60);
+    $$('#life-blobs circle').forEach((c, i) => { const ph = (t * 0.35 + i / 4) % 1; c.setAttribute('cy', (210 - ph * (98 + Math.max(0, top) * 0.5)).toFixed(1)); c.setAttribute('cx', (180 + 4 * Math.sin(t * 2 + i)).toFixed(1)); c.style.opacity = gs.lifeAct * (1 - ph * 0.6); });
+  } else $$('#life-blobs circle').forEach(c => c.style.opacity = 0);
+  const showPuff = gs.lifeAct > 0.4 && gs.lifeTop > 0;
+  $$('#life-puffs circle').forEach((c, i) => { const ph = (t * 0.4 + i / 3) % 1; c.setAttribute('cx', (180 + 14 * ph * (i - 1)).toFixed(1)); c.setAttribute('cy', (112 - gs.lifeTop - 6 - ph * 40).toFixed(1)); c.setAttribute('r', (4 + ph * 9).toFixed(1)); c.style.opacity = showPuff ? 0.7 * (1 - ph) : 0; });
+  const g = $('#life-glow'); if (g && showPuff) g.style.opacity = 0.6 + 0.4 * Math.sin(t * 9);
+  volUpdate(now);
+  geoRAF = requestAnimationFrame(geoTick);
+}
+
+/* ======================================================================
+   FRIENDS' LOCATIONS & CHECK-INS · end-to-end encrypted, relayed by ntfy.sh
+   Each phone encrypts with AES-GCM using a key that only travels inside the
+   group link (#loc=…). ntfy.sh sees only ciphertext and drops it after ~12 h.
+   ====================================================================== */
+const NTFY = 'https://ntfy.sh/';
+let LOC = store.get('loc', null);             // { k: key (base64url), t: topic }
+let peers = store.get('peers', {});           // name → { s: gps|ship|note|off, la, lo, acc, tx, ts }
+let locSince = store.get('locSince', '');
+let locShare = store.get('locShare', null);   // { until }
+let locKeyP = null, locTimer = null, locBackoff = 1, locWatch = null, locLast = null;
+const u8 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+const b64u = a => btoa(String.fromCharCode(...a)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+(function prunePeers() { const old = Date.now() - 12 * 3600e3; for (const n in peers) if (!peers[n] || peers[n].ts < old) delete peers[n]; })();
+function locKey() { return locKeyP || (locKeyP = crypto.subtle.importKey('raw', u8(LOC.k), 'AES-GCM', false, ['encrypt', 'decrypt'])); }
+async function seal(o) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await locKey(), new TextEncoder().encode(JSON.stringify(o))));
+  return 'jg1.' + b64u(iv) + '.' + b64u(ct);
+}
+async function unseal(s) {
+  const [v, a, b] = String(s).split('.'); if (v !== 'jg1' || !a || !b) return null;
+  try { return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: u8(a) }, await locKey(), u8(b)))); } catch (e) { return null; }
+}
+function applyPeer(o) {
+  if (!o || typeof o.n !== 'string' || !o.n.trim()) return false;
+  const n = o.n.trim().slice(0, 30), ts = +o.ts || 0;
+  if (!ts || ts > Date.now() + 10 * 60e3 || ts < Date.now() - 12 * 3600e3) return false;
+  const p = { s: ['gps', 'ship', 'note', 'off'].includes(o.s) ? o.s : 'note', ts, tx: o.tx ? String(o.tx).slice(0, 140) : '' };
+  if (p.s === 'gps') {
+    if (!isFinite(o.la) || !isFinite(o.lo) || Math.abs(o.la) > 90 || Math.abs(o.lo) > 180) return false;
+    p.la = +o.la; p.lo = +o.lo; p.acc = isFinite(o.acc) ? Math.min(+o.acc, 5000) : null;
+  }
+  if (peers[n] && peers[n].ts >= ts) return false;
+  peers[n] = p; return true;
+}
+async function locSend(o) {
+  if (!LOC) return false;
+  if (!navigator.onLine) { toast('اینترنت نیست؛ وضعیت فرستاده نشد'); return false; }
+  const msg = Object.assign({ n: settings.me, ts: Date.now() }, o);
+  try {
+    const r = await fetch(NTFY + LOC.t, { method: 'POST', body: await seal(msg) });
+    if (r.ok) { applyPeer(msg); store.set('peers', peers); locRefreshUI(); return true; }
+    toast(r.status === 429 ? 'سرویس شلوغ است؛ چند دقیقه بعد دوباره' : 'فرستادن نشد');
+  } catch (e) { toast('فرستادن نشد؛ اینترنت را چک کنید'); }
+  return false;
+}
+async function locPoll(force) {
+  if (!LOC || !navigator.onLine || (!force && document.visibilityState !== 'visible')) return;
+  try {
+    const r = await fetch(`${NTFY}${LOC.t}/json?poll=1&since=${encodeURIComponent(locSince || '12h')}`);
+    if (r.status === 429) { locBackoff = Math.min(locBackoff * 2, 8); return; }
+    if (!r.ok) return;
+    locBackoff = 1;
+    let changed = false;
+    for (const ln of (await r.text()).split('\n')) {
+      if (!ln.trim()) continue;
+      let m; try { m = JSON.parse(ln); } catch (e) { continue; }
+      if (m.event !== 'message' || !m.id) continue;
+      locSince = m.id;
+      if (applyPeer(await unseal(m.message))) changed = true;
+    }
+    store.set('locSince', locSince); store.set('peers', peers);
+    if (changed || force) locRefreshUI();
+  } catch (e) { /* offline or blocked: try later */ }
+}
+function locSchedule() {
+  clearTimeout(locTimer); if (!LOC) return;
+  const fast = view === 'map' || (!$('#sheet').hidden && $('#ppl'));
+  locTimer = setTimeout(async () => { await locPoll(); locSchedule(); }, (fast ? 45e3 : 120e3) * locBackoff);
+}
+function locLink() { return APP_URL + '#loc=' + b64e({ k: LOC.k, t: LOC.t }); }
+function locJoin(o) {
+  if (!o || typeof o.k !== 'string' || o.k.length !== 43 || !/^[-_A-Za-z0-9]{12,64}$/.test(o.t || '')) { toast('لینک گروه موقعیت معتبر نیست'); return; }
+  const same = LOC && LOC.t === o.t;
+  LOC = { k: o.k, t: o.t }; locKeyP = null; store.set('loc', LOC);
+  if (!same) { peers = {}; locSince = ''; store.set('peers', peers); store.set('locSince', ''); }
+  toast('به گروه موقعیت همسفرها پیوستید ✓');
+  locPoll(true); locSchedule(); openPeople();
+}
+function locCreate() {
+  LOC = { k: b64u(crypto.getRandomValues(new Uint8Array(32))), t: 'jg' + b64u(crypto.getRandomValues(new Uint8Array(15))) };
+  locKeyP = null; peers = {}; locSince = ''; store.set('loc', LOC); store.set('peers', peers); store.set('locSince', '');
+  locSchedule(); openPeople(); locSendLink();
+}
+async function locSendLink() {
+  const text = `📍 گروه موقعیت همسفرها\nبرای دیدن جای همدیگر و اعلام «روی کشتی هستم»، یک بار این لینک را باز کنید. موقعیت‌ها روی گوشی رمز می‌شوند و فقط کسانی که این لینک را دارند می‌توانند آن‌ها را بخوانند؛ لینک را بیرون از گروه نفرستید.\n${locLink()}`;
+  if (TG && navigator.onLine) { try { await tgApi('sendMessage', { chat_id: TG.c, text, disable_web_page_preview: true }); toast('لینک در گروه تلگرام فرستاده شد ✓'); return; } catch (e) {} }
+  shareText(text);
+}
+function locLeave() { shareStop(); LOC = null; peers = {}; locSince = ''; ['loc', 'peers', 'locSince'].forEach(k => store.set(k, k === 'peers' ? {} : k === 'loc' ? null : '')); clearTimeout(locTimer); closeSheet(); render(); toast('از گروه موقعیت خارج شدید'); }
+function needName(cb) {
+  const ppl = settings.people || [];
+  if (ppl.length) { askMe(ppl, cb); return; }
+  const n = (prompt('نام شما؟ (همسفرها این نام را می‌بینند)') || '').trim().slice(0, 30); if (!n) return; settings.me = n; saveAll(); cb && cb();
+}
+function shareStart(mins) {
+  if (!settings.me) { needName(() => shareStart(mins)); return; }
+  if (!('geolocation' in navigator)) { toast('موقعیت در این گوشی در دسترس نیست'); return; }
+  const d = day(), aa = d.allAboard && !d.sea ? +portTime(d, allAboard(d)) : 0;
+  const until = mins === 'aa' && aa > Date.now() ? aa : Date.now() + (mins === 'aa' ? 60 : mins) * 60e3;
+  locShare = { until }; store.set('locShare', locShare); locLast = null; locWatchStart(); locRefreshUI();
+  toast('📡 اشتراک موقعیت شروع شد');
+}
+function locWatchStart() {
+  if (locWatch != null || !locShare || !('geolocation' in navigator)) return;
+  if (Date.now() > locShare.until) { shareStop(true); return; }
+  locWatch = navigator.geolocation.watchPosition(pos => {
+    if (!locShare || Date.now() > locShare.until) { shareStop(true); return; }
+    const c = pos.coords, now = Date.now(), here = { lat: c.latitude, lon: c.longitude };
+    me = { lat: c.latitude, lon: c.longitude, acc: c.accuracy, t: now };
+    const moved = locLast ? km(locLast, here) * 1000 : 1e9, since = locLast ? now - locLast.t : 1e9;
+    if ((moved > 80 && since > 90e3) || since > 6 * 60e3) { locLast = { ...here, t: now }; locSend({ s: 'gps', la: +c.latitude.toFixed(5), lo: +c.longitude.toFixed(5), acc: Math.round(c.accuracy) }); }
+  }, () => toast('دسترسی به موقعیت داده نشد'), { enableHighAccuracy: true, maximumAge: 30000, timeout: 30000 });
+}
+function shareStop(expired) {
+  if (locWatch != null) navigator.geolocation.clearWatch(locWatch);
+  locWatch = null; locLast = null;
+  const was = !!locShare; locShare = null; store.set('locShare', null);
+  if (was) locSend({ s: 'off' });
+  locRefreshUI(); if (expired && was) toast('زمان اشتراک موقعیت تمام شد');
+}
+const ago = ts => { const m = Math.round((Date.now() - ts) / 6e4); return m < 1 ? 'همین حالا' : m < 60 ? `${fa(m)} دقیقه پیش` : `${fa(Math.round(m / 60))} ساعت پیش`; };
+const pColor = n => { let h = 0; for (const ch of n) h = (h * 31 + ch.codePointAt(0)) % 360; return `hsl(${h} 65% 42%)`; };
+function peerList() { return Object.entries(peers).filter(([n]) => n !== settings.me).sort((a, b) => b[1].ts - a[1].ts); }
+function openPeople() {
+  if (!LOC) {
+    openSheet(`<h3 id="ppl">👥 همسفرها کجا هستند</h3>
+      <p>هر کس بخواهد، موقعیتش را برای چند ساعت با بقیه به اشتراک می‌گذارد یا روی کشتی می‌نویسد کجاست (مثلاً «عرشهٔ ۱۵، کنار استخر»).</p>
+      <ul class="notes"><li>موقعیت روی گوشی شما رمز می‌شود؛ سرویس واسط (ntfy.sh) فقط متن رمزشده می‌بیند و بعد از حدود ۱۲ ساعت پاکش می‌کند.</li><li>فقط کسانی که لینک گروه را دارند می‌توانند موقعیت‌ها را بخوانند.</li><li>اشتراک فقط وقتی برنامه باز و روشن است کار می‌کند؛ با قفل شدن گوشی متوقف می‌شود.</li></ul>
+      <p class="small">یک نفر، فقط یک بار، گروه را می‌سازد و لینکش را در تلگرام می‌فرستد. اگر لینک را در تلگرام دارید، کافی است رویش بزنید.</p>
+      <div class="btns"><button class="btn or" id="loc-new">➕ ساختن گروه موقعیت</button></div>`);
+    $('#loc-new').onclick = locCreate; return;
+  }
+  const d = day(), L = peerList(), aa = d.allAboard && !d.sea && portTime(d, allAboard(d)) > Date.now();
+  const row = ([n, p]) => {
+    const old = Date.now() - p.ts > 60 * 60e3, dist = p.s === 'gps' && me ? km(me, { lat: p.la, lon: p.lo }) : null;
+    const st = { gps: '📍', ship: '🛳', note: '💬', off: '⏸' }[p.s];
+    return `<div class="peer${old ? ' old' : ''}"><span class="pav" style="--c:${pColor(n)}">${esc([...n][0] || '?')}</span>
+      <div class="pb"><b>${esc(n)}</b> <span class="small">${st} ${p.s === 'ship' ? 'روی کشتی · ' : p.s === 'off' ? 'اشتراک را قطع کرد · ' : ''}${ago(p.ts)}${dist != null ? ` · ${fa(dist < 1 ? Math.round(dist * 1000) + ' متر' : dist.toFixed(1) + ' کیلومتر')}` : ''}</span>
+      ${p.tx ? `<div>${esc(p.tx)}</div>` : ''}
+      ${p.s === 'gps' ? `<div class="btns"><button class="btn sm alt" data-peer="${esc(n)}">🗺 روی نقشه</button><a class="btn sm alt" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${p.la},${p.lo}&travelmode=walking">مسیر پیاده</a></div>` : ''}</div></div>`;
+  };
+  openSheet(`<h3 id="ppl">👥 همسفرها کجا هستند</h3>
+    <div class="row"><label>من</label><b>${esc(settings.me || '—')}</b> <button class="btn sm alt" id="loc-me">${settings.me ? 'تغییر' : 'انتخاب نام'}</button></div>
+    <div class="card">${locShare ? `<b>📡 موقعیت شما تا ساعت ${hm(new Date(locShare.until))} به اشتراک گذاشته می‌شود</b>
+        <p class="small" style="margin:2px 0">فقط تا وقتی برنامه باز است فرستاده می‌شود؛ هر چند دقیقه یا وقتی جابه‌جا شوید.</p>
+        <div class="btns"><button class="btn" id="loc-stop">⏹ توقف اشتراک</button></div>`
+      : `<b>📡 اشتراک موقعیت زنده</b><div class="btns"><button class="btn sm" data-share-m="30">۳۰ دقیقه</button><button class="btn sm" data-share-m="60">۱ ساعت</button>${aa ? '<button class="btn sm" data-share-m="aa">تا all aboard</button>' : ''}</div>`}
+      <div class="btns"><button class="btn alt" id="loc-ci">✍️ اعلام وضعیت (روی کشتی یا یک پیام)</button></div></div>
+    <h4 style="margin:12px 0 4px">آخرین خبرها</h4>
+    ${L.length ? L.map(row).join('') : '<p class="small">هنوز کسی موقعیت یا وضعیتی نفرستاده است.</p>'}
+    <div class="btns" style="margin-top:10px"><button class="btn sm alt" id="loc-ref">🔄 تازه‌سازی</button><button class="btn sm alt" id="loc-link">📣 فرستادن لینک گروه</button><button class="btn sm alt" id="loc-leave">خروج از گروه</button></div>
+    <p class="small">رمزگذاری سرتاسری: سرویس ntfy.sh فقط متن رمزشده می‌بیند و آن را حدود ۱۲ ساعت نگه می‌دارد.</p>`);
+  $('#loc-me').onclick = () => needName(openPeople);
+  if ($('#loc-stop')) $('#loc-stop').onclick = () => shareStop();
+  $$('[data-share-m]').forEach(b => b.onclick = () => shareStart(b.dataset.shareM === 'aa' ? 'aa' : +b.dataset.shareM));
+  $('#loc-ci').onclick = openCheckin;
+  $('#loc-ref').onclick = () => { toast('در حال تازه‌سازی…', 1200); locPoll(true); };
+  $('#loc-link').onclick = locSendLink;
+  $('#loc-leave').onclick = () => { if (confirm('از گروه موقعیت خارج شوید؟')) locLeave(); };
+  $$('[data-peer]').forEach(b => b.onclick = () => { closeSheet(); peerFocus = b.dataset.peer; show('map'); });
+  locSchedule();
+}
+function openCheckin(mode) {
+  if (!settings.me) { needName(() => openCheckin(mode)); return; }
+  const d = day(), now = Date.now();
+  const ashore = !d.sea && d.arr && now > +portTime(d, d.arr) && now < +portTime(d, allAboard(d));
+  const w = mode || (ashore ? 'gps' : 'ship');
+  const chips = w === 'ship' ? ['کابین', 'رستوران', 'بوفه', 'استخر', 'عرشهٔ بالا', 'تئاتر', 'بار', 'کنار پذیرش'] : ['در کافه', 'در راه کشتی', 'منتظر شما', 'ساحل', 'خرید'];
+  openSheet(`<h3>✍️ اعلام وضعیت</h3>
+    <div class="seg" id="ci-w"><button data-w="ship" class="${w === 'ship' ? 'on' : ''}">🛳 روی کشتی</button><button data-w="gps" class="${w === 'gps' ? 'on' : ''}">📍 با موقعیت</button><button data-w="note" class="${w === 'note' ? 'on' : ''}">💬 فقط پیام</button></div>
+    <div class="chips">${chips.map(c => `<button class="chip" data-chip="${esc(c)}">${esc(c)}</button>`).join('')}</div>
+    <textarea id="ci-t" maxlength="140" rows="2" placeholder="${w === 'ship' ? 'مثلاً: عرشهٔ ۱۵، کنار استخر' : 'مثلاً: کافهٔ کنار میدان، تا ساعت ۱۴'}"></textarea>
+    <div class="btns"><button class="btn or" id="ci-send">📤 فرستادن به همسفرها</button></div>
+    <p class="small">${w === 'gps' ? 'موقعیت فعلی گوشی هم همراه پیام فرستاده می‌شود.' : 'بدون موقعیت؛ فقط همین متن.'}</p>`);
+  $$('#ci-w button').forEach(b => b.onclick = () => openCheckin(b.dataset.w));
+  $$('[data-chip]').forEach(b => b.onclick = () => { const t = $('#ci-t'); t.value = (t.value ? t.value + '، ' : '') + b.dataset.chip; });
+  $('#ci-send').onclick = () => {
+    const tx = $('#ci-t').value.trim().slice(0, 140);
+    const done = ok => { if (ok) { toast('فرستاده شد ✓'); openPeople(); } };
+    if (w === 'gps') locate(m => locSend({ s: 'gps', la: +m.lat.toFixed(5), lo: +m.lon.toFixed(5), acc: Math.round(m.acc || 0), tx }).then(done));
+    else { if (!tx && w === 'note') { toast('متن پیام را بنویسید'); return; } locSend({ s: w, tx }).then(done); }
+  };
+}
+let peerFocus = null, peerLayer = null;
+function drawPeers() {
+  if (!map) return;
+  if (!peerLayer) peerLayer = L.layerGroup().addTo(map);
+  peerLayer.clearLayers();
+  const d = day(), onShip = [];
+  for (const [n, p] of Object.entries(peers)) {
+    if (n === settings.me || Date.now() - p.ts > 12 * 3600e3) continue;
+    if (p.s === 'ship') { onShip.push(n); continue; }
+    if (p.s !== 'gps') continue;
+    const mk = L.marker([p.la, p.lo], { icon: L.divIcon({ className: '', html: `<div class="ppin${Date.now() - p.ts > 60 * 60e3 ? ' old' : ''}" style="--c:${pColor(n)}">${esc([...n][0] || '?')}<span>${esc(n)}</span></div>`, iconSize: [30, 30], iconAnchor: [15, 15], popupAnchor: [0, -14] }), zIndexOffset: 1800 }).addTo(peerLayer);
+    mk.bindPopup(`<b>${esc(n)}</b>${ago(p.ts)}${p.tx ? '<br>' + esc(p.tx) : ''}<br><a target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${p.la},${p.lo}&travelmode=walking">مسیر پیاده تا ${esc(n)}</a>`);
+    mk._peer = n;
+  }
+  if (onShip.length && d.port) {
+    L.marker([d.port.lat, d.port.lon], { icon: L.divIcon({ className: '', html: `<div class="shipcount">🛳 ${fa(onShip.length)}</div>`, iconSize: [44, 22], iconAnchor: [-12, 30] }), zIndexOffset: 1700 }).addTo(peerLayer)
+      .bindPopup(`<b>روی کشتی</b>${onShip.map(n => `${esc(n)}${peers[n].tx ? ': ' + esc(peers[n].tx) : ''} · ${ago(peers[n].ts)}`).join('<br>')}`);
+  }
+  if (peerFocus) {
+    const k = peerFocus; peerFocus = null; let hit = null;
+    peerLayer.eachLayer(l => { if (l._peer === k) hit = l; });
+    if (hit) setTimeout(() => { map.setView(hit.getLatLng(), 16); hit.openPopup(); }, 350);
+  }
+}
+function locRefreshUI() {
+  if (!$('#sheet').hidden && $('#ppl')) { const y = $('#sheet-body').scrollTop; openPeople(); $('#sheet-body').scrollTop = y; }
+  if (view === 'map') drawPeers();
+  if (view === 'day') { const b = $('#v-day [data-tool="ppl"]'); if (b) b.innerHTML = toolLabel('ppl'); }
+}
+function peopleCount() { const old = Date.now() - 3 * 3600e3; return Object.entries(peers).filter(([n, p]) => n !== settings.me && p.ts > old && p.s !== 'off').length; }
+function toolLabel(k) { if (k === 'ppl') { const c = peopleCount(); return `<i>📍</i>همسفرها${LOC && c ? ` · ${fa(c)}` : ''}${locShare ? ' 📡' : ''}`; } return ''; }
+
 /* ---------- sheet & navigation ---------- */
 function openSheet(html) { $('#sheet-body').innerHTML = html; $('#sheet').hidden = false; bindCommon($('#sheet-body')); }
 function closeSheet() { $('#sheet').hidden = true; }
@@ -1341,21 +1842,24 @@ $('#sheet').onclick = e => { if (e.target.id === 'sheet') closeSheet(); };
 function show(v) {
   view = v;
   $$('.view').forEach(s => s.hidden = s.id !== 'v-' + v);
-  $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+  $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.v === v || (v === 'geo' && b.dataset.v === 'isl')));
   render();
   if (v !== 'map') window.scrollTo(0, 0);
 }
 $$('#tabs button').forEach(b => b.onclick = () => { if (b.dataset.v === 'isl') islJump = true; show(b.dataset.v); });
 function render() {
   renderDays(); cdUpdate();
-  ({ day: renderDay, map: renderMap, ret: renderRet, saved: renderSaved, more: renderMore, isl: renderIsl })[view]();
+  ({ day: renderDay, map: renderMap, ret: renderRet, saved: renderSaved, more: renderMore, isl: renderIsl, geo: renderGeo })[view]();
+  if (LOC) locSchedule();
 }
 function net() { const n = $('#net'); n.textContent = navigator.onLine ? 'آنلاین' : 'آفلاین'; n.classList.toggle('off', !navigator.onLine); }
 addEventListener('online', () => { net(); fetchWx(); }); addEventListener('offline', net);
 addEventListener('hashchange', handleHash);
 
 /* periodic refresh of countdowns */
-setInterval(cdUpdate, 30000);
+setInterval(() => { cdUpdate(); if (locShare && Date.now() > locShare.until) shareStop(true); }, 30000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && LOC) { locPoll(); locSchedule(); if (locShare) locWatchStart(); } });
+addEventListener('online', () => { if (LOC) locPoll(); });
 $('#cd').onclick = () => show('ret');
 setInterval(() => { if (view === 'day' || view === 'ret') { const y = scrollY; render(); scrollTo(0, y); } }, 60000);
 
@@ -1395,5 +1899,7 @@ try { const v = sessionStorage.getItem('jg.view'); if (v) { view = v; sessionSto
 net(); restoreInApp(); render(); handleHash(); fetchWx();
 try { const y = +sessionStorage.getItem('jg.scroll'); if (y) { sessionStorage.removeItem('jg.scroll'); setTimeout(() => scrollTo(0, y), 50); } } catch (e) {}
 locate(() => { if (view === 'day') renderDay(); }, true);
-window.JG = { DAYS, computeReturn, parseLatLon, b64e, b64d, pollText, show, sunsetUTC, dayTiles, climb, resample, meetText, get EL() { return EL; } };   // for testing
+if (LOC) { locPoll(true); locSchedule(); }
+if (locShare) locWatchStart();
+window.JG = { geo: gs, get peers() { return peers; }, get LOC() { return LOC; }, seal: o => seal(o), unseal: s => unseal(s), DAYS, computeReturn, parseLatLon, b64e, b64d, pollText, show, sunsetUTC, dayTiles, climb, resample, meetText, get EL() { return EL; } };   // for testing
 })();
