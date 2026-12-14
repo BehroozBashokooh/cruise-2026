@@ -391,8 +391,8 @@ function bindCommon(root) {
   $$('[data-vote]', root).forEach(b => b.onclick = () => tgVote(day()));
   $$('[data-tool]', root).forEach(b => b.onclick = () => tool(b.dataset.tool));
   $$('[data-meetmap]', root).forEach(b => b.onclick = () => { meetFocus = b.dataset.meetmap; show('map'); });
-  $$('[data-day]', root).forEach(b => b.onclick = () => { const i = DAYS.findIndex(x => x.id === b.dataset.day); if (i < 0) return; closeSheet(); cur = i; store.set('day', cur); show('day'); });
-  $$('[data-goplace]', root).forEach(b => b.onclick = () => { const [p, d] = placeById(b.dataset.goplace); if (!p) return; closeSheet(); cur = DAYS.indexOf(d); store.set('day', cur); focusId = p.id; show('map'); });
+  $$('[data-day]', root).forEach(b => b.onclick = () => { const i = DAYS.findIndex(x => x.id === b.dataset.day); if (i < 0) return; rememberStory(); closeSheet(); cur = i; store.set('day', cur); show('day'); });
+  $$('[data-goplace]', root).forEach(b => b.onclick = () => { const [p, d] = placeById(b.dataset.goplace); if (!p) return; rememberStory(); closeSheet(); cur = DAYS.indexOf(d); store.set('day', cur); focusId = p.id; show('map'); });
 }
 
 /* ---------- MAP view ---------- */
@@ -1834,12 +1834,39 @@ function locRefreshUI() {
 function peopleCount() { const old = Date.now() - 3 * 3600e3; return Object.entries(peers).filter(([n, p]) => n !== settings.me && p.ts > old && p.s !== 'off').length; }
 function toolLabel(k) { if (k === 'ppl') { const c = peopleCount(); return `<i>📍</i>همسفرها${LOC && c ? ` · ${fa(c)}` : ''}${locShare ? ' 📡' : ''}`; } return ''; }
 
+/* ---------- back to the story page after following one of its links ---------- */
+let storyBack = null;   // { y: scroll position, open: [timeline items that were open] }
+function rememberStory() {
+  if (view !== 'geo') return;
+  storyBack = { y: scrollY, open: $$('#v-geo .ev').map((e, i) => e.open ? i : -1).filter(i => i >= 0) };
+  try { history.pushState({ jgStory: 1 }, ''); } catch (e) {}
+}
+function backToStory() {
+  const b = storyBack; if (!b) return;
+  storyBack = null; closeSheet(); show('geo');
+  const evs = $$('#v-geo .ev'); b.open.forEach(i => { if (evs[i]) evs[i].open = true; });
+  requestAnimationFrame(() => scrollTo(0, b.y));
+}
+function backPill() {
+  let el = $('#backpill');
+  if (!storyBack || view === 'geo') { if (el) el.remove(); return; }
+  if (!el) {
+    el = document.createElement('div'); el.id = 'backpill'; el.className = 'backpill';
+    el.innerHTML = '<button class="bp-go">→ بازگشت به قصهٔ جزیره‌ها</button><button class="bp-x" aria-label="بستن">✕</button>';
+    el.querySelector('.bp-go').onclick = () => { if (history.state && history.state.jgStory) history.back(); else backToStory(); };
+    el.querySelector('.bp-x').onclick = () => { storyBack = null; el.remove(); };
+    document.body.appendChild(el);
+  }
+}
+addEventListener('popstate', () => { if (storyBack) backToStory(); });
+
 /* ---------- sheet & navigation ---------- */
 function openSheet(html) { $('#sheet-body').innerHTML = html; $('#sheet').hidden = false; bindCommon($('#sheet-body')); }
 function closeSheet() { $('#sheet').hidden = true; }
 $('#sheet-x').onclick = closeSheet;
 $('#sheet').onclick = e => { if (e.target.id === 'sheet') closeSheet(); };
 function show(v) {
+  if (v === 'geo') storyBack = null;
   view = v;
   $$('.view').forEach(s => s.hidden = s.id !== 'v-' + v);
   $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.v === v || (v === 'geo' && b.dataset.v === 'isl')));
@@ -1851,6 +1878,7 @@ function render() {
   renderDays(); cdUpdate();
   ({ day: renderDay, map: renderMap, ret: renderRet, saved: renderSaved, more: renderMore, isl: renderIsl, geo: renderGeo })[view]();
   if (LOC) locSchedule();
+  backPill();
 }
 function net() { const n = $('#net'); n.textContent = navigator.onLine ? 'آنلاین' : 'آفلاین'; n.classList.toggle('off', !navigator.onLine); }
 addEventListener('online', () => { net(); fetchWx(); }); addEventListener('offline', net);
