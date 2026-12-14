@@ -413,7 +413,8 @@ function initMap() {
   addEventListener('offline', () => { tileLayer.options.maxNativeZoom = 16; tileLayer.redraw(); });
   addEventListener('online', () => { tileLayer.options.maxNativeZoom = 19; tileLayer.redraw(); });
   tileLayer.on('tileerror', () => { if (!map.hasLayer(landLayer)) landLayer.addTo(map); });
-  tileLayer.on('load', () => { if (navigator.onLine && map.hasLayer(landLayer)) landLayer.remove(); });
+  // hide the outline only once a real tile has arrived (Leaflet's 'load' also fires when every tile failed)
+  tileLayer.on('tileload', () => { if (map.hasLayer(landLayer)) landLayer.remove(); });
   if (!navigator.onLine) landLayer.addTo(map);
   addEventListener('offline', () => { if (!map.hasLayer(landLayer)) landLayer.addTo(map); });
   layers = L.layerGroup().addTo(map);
@@ -1929,5 +1930,5 @@ try { const y = +sessionStorage.getItem('jg.scroll'); if (y) { sessionStorage.re
 locate(() => { if (view === 'day') renderDay(); }, true);
 if (LOC) { locPoll(true); locSchedule(); }
 if (locShare) locWatchStart();
-window.JG = { geo: gs, get peers() { return peers; }, get LOC() { return LOC; }, seal: o => seal(o), unseal: s => unseal(s), DAYS, computeReturn, parseLatLon, b64e, b64d, pollText, show, sunsetUTC, dayTiles, climb, resample, meetText, get EL() { return EL; } };   // for testing
+window.JG = { geo: gs, locPoll: f => locPoll(f), get map() { return map; }, get peers() { return peers; }, get LOC() { return LOC; }, seal: o => seal(o), unseal: s => unseal(s), DAYS, computeReturn, parseLatLon, b64e, b64d, pollText, show, sunsetUTC, dayTiles, climb, resample, meetText, get EL() { return EL; } };   // for testing
 })();
