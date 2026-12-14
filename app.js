@@ -1846,13 +1846,15 @@ function toolLabel(k) { if (k === 'ppl') { const c = peopleCount(); return `<i>�
    ====================================================================== */
 const JR_TAG = '#🚪💎';
 const JR_TAG_H = '<bdi dir="ltr">#🚪💎</bdi>';
+// forgiving match: # or ＃, optional spaces, either emoji order, with or without emoji variation marks
+const JR_RE = () => /[#＃]\s*(?:🚪\s*💎|💎\s*🚪)/u;
 const jrNorm = s => String(s || '').replace(/[︎️‍]/g, '');
 let JR = store.get('jr', []);          // [{ id, d (unix s), u, t, ph, ed }]
 let jrOn = store.get('jrOn', false), jrOff = store.get('jrOff', 0), jrBusy = false;
 function jrTake(m, edited) {
   const raw = m.text || m.caption || '';
   const i = JR.findIndex(x => x.id === m.message_id);
-  if (!jrNorm(raw).includes(jrNorm(JR_TAG))) { if (edited && i >= 0) JR.splice(i, 1); return 0; }
+  if (!JR_RE().test(jrNorm(raw))) { if (edited && i >= 0) JR.splice(i, 1); return 0; }
   const f = m.from || {};
   const e = {
     id: m.message_id, d: m.date,
@@ -1889,7 +1891,7 @@ async function jrSync(manual) {
   jrBusy = false;
   if (view === 'more') renderMore();
 }
-const jrText = e => e.t.replace(/#\s*🚪[\uFE0E\uFE0F]?\s*💎[\uFE0E\uFE0F]?/gu, ' ').replace(/[ \t]+/g, ' ').trim();
+const jrText = e => jrNorm(e.t).replace(/[#＃]\s*(?:🚪\s*💎|💎\s*🚪)/gu, ' ').replace(/[ \t]+/g, ' ').trim();
 const jrDay = e => { const iso = new Date(e.d * 1000).toISOString().slice(0, 10); return DAYS.find(d => d.date === iso) || null; };
 function jrGroups() {
   const g = [];
