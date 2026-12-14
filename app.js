@@ -885,6 +885,8 @@ function renderMore() {
       <div class="btns"><button class="btn" id="tgfind">پیدا کردن گروه</button></div><div id="tgchats"></div>`}
   </div>
 
+  ${jrCard()}
+
   <div class="card"><h3>📋 چسباندن لینک</h3>
     <p class="small" style="margin:0">اگر اپ را روی صفحهٔ اصلی آیفون نصب کرده‌اید، لینک‌هایی که در تلگرام می‌زنید در Safari باز می‌شوند، نه در اپ. لینک را در تلگرام کپی کنید (انگشت را روی لینک نگه دارید ← Copy) و اینجا بچسبانید.</p>
     <input type="url" id="pastelink" placeholder="https://behroozbashokooh.github.io/cruise-2026/#…" style="direction:ltr;margin-top:6px">
@@ -903,6 +905,7 @@ function renderMore() {
     <div class="btns"><button class="btn alt" id="dlall">📥 ذخیرهٔ نقشهٔ همهٔ روزها ${DAYS.filter(d => d.map && d.plans.length).every(dlDone) ? '✓' : ''}</button></div>
     <p class="small" id="ver">نسخهٔ ${fa(window.TRIP.version)}</p></div>`;
   $('#pd').onchange = e => { pollDay = +e.target.value; renderMore(); };
+  jrBind();
   $('#pcopy').onclick = () => copy(pollText(pd));
   $('#pvote').onclick = () => tgVote(pd);
   $('#pastego').onclick = () => { const v = $('#pastelink').value.trim(); const i = v.indexOf('#'); if (i < 0) { toast('این لینک چیزی برای افزودن ندارد'); return; } history.replaceState(null, '', location.pathname + v.slice(i)); handleHash(); };
@@ -1835,6 +1838,122 @@ function locRefreshUI() {
 function peopleCount() { const old = Date.now() - 3 * 3600e3; return Object.entries(peers).filter(([n, p]) => n !== settings.me && p.ts > old && p.s !== 'off').length; }
 function toolLabel(k) { if (k === 'ppl') { const c = peopleCount(); return `<i>📍</i>همسفرها${LOC && c ? ` · ${fa(c)}` : ''}${locShare ? ' 📡' : ''}`; } return ''; }
 
+
+/* ======================================================================
+   TRAVEL JOURNAL · group messages tagged #🚪💎, collected by the bot
+   Only one phone (the organiser's) collects: getUpdates hands each message
+   out once, and Telegram keeps unread ones for the bot for 24 hours.
+   ====================================================================== */
+const JR_TAG = '#🚪💎';
+const JR_TAG_H = '<bdi dir="ltr">#🚪💎</bdi>';
+const jrNorm = s => String(s || '').replace(/[︎️‍]/g, '');
+let JR = store.get('jr', []);          // [{ id, d (unix s), u, t, ph, ed }]
+let jrOn = store.get('jrOn', false), jrOff = store.get('jrOff', 0), jrBusy = false;
+function jrTake(m, edited) {
+  const raw = m.text || m.caption || '';
+  const i = JR.findIndex(x => x.id === m.message_id);
+  if (!jrNorm(raw).includes(jrNorm(JR_TAG))) { if (edited && i >= 0) JR.splice(i, 1); return 0; }
+  const f = m.from || {};
+  const e = {
+    id: m.message_id, d: m.date,
+    u: m.sender_chat ? m.sender_chat.title : [f.first_name, f.last_name].filter(Boolean).join(' ') || f.username || '؟',
+    t: raw,
+    ph: m.photo ? m.photo[m.photo.length - 1].file_id : null,
+    media: m.photo ? 'photo' : m.video ? 'video' : m.voice ? 'voice' : m.document ? 'file' : null,
+  };
+  if (i >= 0) { JR[i] = Object.assign(JR[i], e, { ed: true }); return 0; }
+  JR.push(e); return 1;
+}
+async function jrSync(manual) {
+  if (!TG || !jrOn || jrBusy) return;
+  if (!navigator.onLine) { if (manual) toast('اینترنت نیست'); return; }
+  jrBusy = true; let added = 0;
+  try {
+    for (let k = 0; k < 30; k++) {
+      const res = await tgApi('getUpdates', { offset: jrOff || undefined, timeout: 0, limit: 100, allowed_updates: ['message', 'edited_message'] });
+      if (!res.length) break;
+      for (const u of res) {
+        jrOff = u.update_id + 1;
+        const m = u.message || u.edited_message;
+        if (m && String(m.chat.id) === String(TG.c)) added += jrTake(m, !!u.edited_message);
+      }
+      JR.sort((a, b) => a.d - b.d);
+      store.set('jr', JR); store.set('jrOff', jrOff);
+      if (res.length < 100) break;
+    }
+    store.set('jrSync', Date.now());
+    if (manual || added) toast(added ? `🚪💎 ${fa(added)} یادداشت تازه به دفترچه اضافه شد` : 'دفترچه به‌روز است ✓');
+  } catch (e) {
+    if (manual) toast(/conflict|webhook/i.test(e.message) ? 'گوشی یا سرویس دیگری هم پیام‌های ربات را می‌گیرد؛ فقط یک گوشی باید جمع‌کننده باشد' : 'خطای تلگرام: ' + e.message, 6000);
+  }
+  jrBusy = false;
+  if (view === 'more') renderMore();
+}
+const jrText = e => e.t.replace(/#\s*🚪[\uFE0E\uFE0F]?\s*💎[\uFE0E\uFE0F]?/gu, ' ').replace(/[ \t]+/g, ' ').trim();
+const jrDay = e => { const iso = new Date(e.d * 1000).toISOString().slice(0, 10); return DAYS.find(d => d.date === iso) || null; };
+function jrGroups() {
+  const g = [];
+  for (const e of JR) {
+    const iso = new Date(e.d * 1000).toISOString().slice(0, 10), d = jrDay(e);
+    let last = g[g.length - 1];
+    if (!last || last.iso !== iso) g.push(last = { iso, d, items: [] });
+    last.items.push(e);
+  }
+  return g;
+}
+const jrHead = (iso, d) => d ? `${fa('روز ' + d.n)} · ${d.sea ? 'روز دریا' : esc(d.islandFa)} · ${d.dow} ${dateFa(d)}` : fa(iso.split('-').reverse().join('/'));
+const MEDIA = { photo: '📷 عکس', video: '🎥 ویدیو', voice: '🎙 پیام صوتی', file: '📎 فایل' };
+function jrCard() {
+  if (!TG) return '';
+  const last = store.get('jrSync', 0), stale = jrOn && last && Date.now() - last > 20 * 3600e3;
+  return `<div class="card"><h3>🚪💎 دفترچهٔ سفر</h3>
+    <p class="small" style="margin:0">هر کس در گروه پیامی با ${JR_TAG_H} بنویسد (متن یا زیرنویس عکس)، ربات آن را با نام و تاریخ برای دفترچه جمع می‌کند. لازم نیست ربات را تگ کنند.</p>
+    <label class="row" style="gap:8px"><input type="checkbox" id="jron" ${jrOn ? 'checked' : ''}> این گوشی جمع‌کنندهٔ دفترچه است</label>
+    ${jrOn ? `<p style="margin:4px 0"><b>${fa(JR.length)}</b> یادداشت · آخرین جمع‌آوری: ${last ? ago(last) : 'هنوز نه'}</p>
+      ${stale ? '<p class="small" style="color:#b3261e;margin:0">⚠️ بیش از ۲۰ ساعت گذشته؛ تلگرام پیام‌ها را فقط ۲۴ ساعت برای ربات نگه می‌دارد.</p>' : ''}
+      <div class="btns"><button class="btn" id="jrsync">🔄 همین حالا جمع کن</button><button class="btn alt" id="jrview" ${JR.length ? '' : 'disabled'}>📖 دیدن دفترچه</button><button class="btn alt" id="jrexp" ${JR.length ? '' : 'disabled'}>⬇️ فایل دفترچه</button></div>
+      <p class="small">تلگرام پیام‌ها را فقط ۲۴ ساعت برای ربات نگه می‌دارد؛ هر روز دست‌کم یک بار اپ را روی همین گوشی باز کنید. فقط یک گوشی را جمع‌کننده کنید.</p>`
+    : '<p class="small">فقط روی گوشی سازمان‌دهنده روشن کنید؛ اگر چند گوشی جمع کنند، پیام‌ها بینشان پخش می‌شود.</p>'}</div>`;
+}
+function jrBind() {
+  if (!$('#jron')) return;
+  $('#jron').onchange = e => { jrOn = e.target.checked; store.set('jrOn', jrOn); renderMore(); if (jrOn) jrSync(true); };
+  if ($('#jrsync')) $('#jrsync').onclick = () => { toast('در حال جمع‌آوری…', 1500); jrSync(true); };
+  if ($('#jrview')) $('#jrview').onclick = openJournal;
+  if ($('#jrexp')) $('#jrexp').onclick = jrExport;
+}
+function openJournal() {
+  openSheet(`<h3>🚪💎 دفترچهٔ سفر</h3><p class="small">${fa(JR.length)} یادداشت از ${fa(new Set(JR.map(e => e.u)).size)} نفر</p>
+    ${jrGroups().map(g => `<h4 class="jr-h">${jrHead(g.iso, g.d)}</h4>${g.items.map(e => `<div class="jr">
+      <div class="jr-m"><b><bdi>${esc(e.u)}</bdi></b> <span class="small">${hm(new Date(e.d * 1000))}${e.ed ? ' · ویرایش‌شده' : ''}</span>
+        <button class="jr-x" data-jrdel="${e.id}" aria-label="حذف">🗑</button></div>
+      ${jrText(e) ? `<p>${esc(jrText(e))}</p>` : ''}
+      ${e.ph ? `<button class="btn sm alt" data-jrph="${e.id}">📷 نمایش عکس</button><div class="jr-img" id="jri-${e.id}"></div>` : e.media ? `<span class="small">${MEDIA[e.media]}</span>` : ''}
+    </div>`).join('')}`).join('')}
+    <div class="btns"><button class="btn" id="jrexp2">⬇️ فایل دفترچه</button></div>`);
+  $$('[data-jrdel]').forEach(b => b.onclick = () => { if (!confirm('این یادداشت از دفترچه حذف شود؟ (از گروه تلگرام پاک نمی‌شود)')) return; JR = JR.filter(e => e.id !== +b.dataset.jrdel); store.set('jr', JR); openJournal(); });
+  $$('[data-jrph]').forEach(b => b.onclick = async () => {
+    const e = JR.find(x => x.id === +b.dataset.jrph); if (!e) return;
+    try { const f = await tgApi('getFile', { file_id: e.ph }); $('#jri-' + e.id).innerHTML = `<img src="https://api.telegram.org/file/bot${TG.t}/${f.file_path}" alt="">`; b.remove(); }
+    catch (err) { toast('عکس باز نشد: ' + err.message); }
+  });
+  $('#jrexp2').onclick = jrExport;
+}
+function jrExport() {
+  const g = jrGroups(), title = 'دفترچهٔ سفر · هفت‌خوانِ قناری';
+  const html = `<!DOCTYPE html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>
+<style>body{font-family:Vazirmatn,Tahoma,system-ui,sans-serif;max-width:720px;margin:24px auto;padding:0 16px;line-height:1.9;color:#1d2b3a;background:#fbf8f2}
+h1{font-size:26px;margin:0}h2{font-size:18px;margin:28px 0 8px;padding-bottom:4px;border-bottom:2px solid #e8e1d4;color:#7a1f0f}
+.e{background:#fff;border-radius:12px;padding:10px 14px;margin:10px 0;box-shadow:0 1px 3px #0001}.m{font-size:13px;color:#6b7785}.m b{color:#1d2b3a;font-size:15px}p{margin:4px 0;white-space:pre-wrap}</style></head><body>
+<h1>🚪💎 ${esc(title)}</h1><p class="m">${fa(JR.length)} یادداشت · گردآوری‌شده از گروه تلگرام با ${JR_TAG_H}</p>
+${g.map(x => `<h2>${jrHead(x.iso, x.d)}</h2>${x.items.map(e => `<div class="e"><div class="m"><b><bdi>${esc(e.u)}</bdi></b> · ${hm(new Date(e.d * 1000))}</div>${jrText(e) ? `<p>${esc(jrText(e))}</p>` : ''}${e.media ? `<div class="m">${MEDIA[e.media]} در گروه تلگرام</div>` : ''}</div>`).join('')}`).join('\n')}
+</body></html>`;
+  const blob = new Blob([html], { type: 'text/html' }), a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = 'daftarche-safar.html'; document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+  toast('فایل دفترچه ساخته شد ⬇️');
+}
+
 /* ---------- back to the story page after following one of its links ---------- */
 let storyBack = null;   // { y: scroll position, open: [timeline items that were open] }
 function rememberStory() {
@@ -1887,6 +2006,8 @@ addEventListener('hashchange', handleHash);
 
 /* periodic refresh of countdowns */
 setInterval(() => { cdUpdate(); if (locShare && Date.now() > locShare.until) shareStop(true); }, 30000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') jrSync(); });
+setInterval(() => jrSync(), 10 * 60 * 1000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && LOC) { locPoll(); locSchedule(); if (locShare) locWatchStart(); } });
 addEventListener('online', () => { if (LOC) locPoll(); });
 $('#cd').onclick = () => show('ret');
@@ -1929,6 +2050,7 @@ net(); restoreInApp(); render(); handleHash(); fetchWx();
 try { const y = +sessionStorage.getItem('jg.scroll'); if (y) { sessionStorage.removeItem('jg.scroll'); setTimeout(() => scrollTo(0, y), 50); } } catch (e) {}
 locate(() => { if (view === 'day') renderDay(); }, true);
 if (LOC) { locPoll(true); locSchedule(); }
+jrSync();
 if (locShare) locWatchStart();
-window.JG = { geo: gs, locPoll: f => locPoll(f), get map() { return map; }, get peers() { return peers; }, get LOC() { return LOC; }, seal: o => seal(o), unseal: s => unseal(s), DAYS, computeReturn, parseLatLon, b64e, b64d, pollText, show, sunsetUTC, dayTiles, climb, resample, meetText, get EL() { return EL; } };   // for testing
+window.JG = { jrSync: m => jrSync(m), get JR() { return JR; }, geo: gs, locPoll: f => locPoll(f), get map() { return map; }, get peers() { return peers; }, get LOC() { return LOC; }, seal: o => seal(o), unseal: s => unseal(s), DAYS, computeReturn, parseLatLon, b64e, b64d, pollText, show, sunsetUTC, dayTiles, climb, resample, meetText, get EL() { return EL; } };   // for testing
 })();

@@ -289,3 +289,8 @@ figure.noimg{background:linear-gradient(135deg,#8ecae6,#219ebc);min-height:60px;
 .backpill{position:fixed;right:12px;bottom:calc(76px + var(--safe-b));z-index:1040;display:flex;align-items:stretch;border-radius:999px;overflow:hidden;box-shadow:0 4px 14px #0004;background:#7a1f0f}
 .backpill button{border:0;background:transparent;color:#fff;font:inherit;font-weight:800;font-size:14px;padding:10px 14px}
 .backpill .bp-x{padding:10px 12px;border-right:1px solid #ffffff44;font-weight:400}
+.jr-h{margin:14px 0 4px;color:#7a1f0f;font-size:15px;border-bottom:2px solid #e8e1d4;padding-bottom:2px}
+.jr{background:#f8f6f1;border-radius:12px;padding:8px 10px;margin-top:6px}
+.jr p{margin:4px 0;white-space:pre-wrap}.jr-m{display:flex;align-items:center;gap:6px}
+.jr-x{margin-inline-start:auto;border:0;background:none;font-size:15px;opacity:.6}
+.jr-img img{display:block;max-width:100%;border-radius:10px;margin-top:6px}
