@@ -1461,7 +1461,7 @@ function lifeUpdate(redrawText) {
   const i = Math.min(St.length - 1, Math.round(s));
   if (redrawText || gs.lifeShown !== i) {
     gs.lifeShown = i; const S = St[i];
-    $('#life-t').innerHTML = `<b>${fa(i + 1)} · ${esc(S.t)}</b><p>${bidi(S.d)}</p><div class="btns">${S.ex.map(([t, dd, pid]) => pid ? `<button class="btn sm alt" data-goplace="${pid}">📍 ${bidi(t)}</button>` : dd ? `<button class="btn sm alt" data-day="${dd}">${bidi(t)} ←</button>` : `<span class="chip">${bidi(t)}</span>`).join('')}</div>`;
+    $('#life-t').innerHTML = `<b>${fa(i + 1)} · ${esc(S.t)}</b><p>${bidi(S.d)}</p><div class="btns">${S.ex.map(([t, dd, pid]) => pid ? `<button class="btn sm alt" data-goplace="${pid}">📍 ${bidi(t)}</button>` : dd ? `<button class="btn sm alt" data-day="${dd}">${bidi(t)} ←</button>` : `<span class="qchip">${bidi(t)}</span>`).join('')}</div>`;
     bindCommon($('#life-t'));
     $$('#life-dots button').forEach((b, j) => b.classList.toggle('on', j === i));
   }
@@ -1789,7 +1789,7 @@ function openCheckin(mode) {
   const chips = w === 'ship' ? ['کابین', 'رستوران', 'بوفه', 'استخر', 'عرشهٔ بالا', 'تئاتر', 'بار', 'کنار پذیرش'] : ['در کافه', 'در راه کشتی', 'منتظر شما', 'ساحل', 'خرید'];
   openSheet(`<h3>✍️ اعلام وضعیت</h3>
     <div class="seg" id="ci-w"><button data-w="ship" class="${w === 'ship' ? 'on' : ''}">🛳 روی کشتی</button><button data-w="gps" class="${w === 'gps' ? 'on' : ''}">📍 با موقعیت</button><button data-w="note" class="${w === 'note' ? 'on' : ''}">💬 فقط پیام</button></div>
-    <div class="chips">${chips.map(c => `<button class="chip" data-chip="${esc(c)}">${esc(c)}</button>`).join('')}</div>
+    <div class="qchips">${chips.map(c => `<button class="qchip" data-chip="${esc(c)}">${esc(c)}</button>`).join('')}</div>
     <textarea id="ci-t" maxlength="140" rows="2" placeholder="${w === 'ship' ? 'مثلاً: عرشهٔ ۱۵، کنار استخر' : 'مثلاً: کافهٔ کنار میدان، تا ساعت ۱۴'}"></textarea>
     <div class="btns"><button class="btn or" id="ci-send">📤 فرستادن به همسفرها</button></div>
     <p class="small">${w === 'gps' ? 'موقعیت فعلی گوشی هم همراه پیام فرستاده می‌شود.' : 'بدون موقعیت؛ فقط همین متن.'}</p>`);
