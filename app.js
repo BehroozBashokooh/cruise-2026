@@ -1635,10 +1635,10 @@ function locKey() { return locKeyP || (locKeyP = crypto.subtle.importKey('raw', 
 async function seal(o) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await locKey(), new TextEncoder().encode(JSON.stringify(o))));
-  return 'jg1.' + b64u(iv) + '.' + b64u(ct);
+  return 'jg2:' + b64u(iv) + ':' + b64u(ct);   // no dots: ntfy.sh blanks anything shaped like a JWT
 }
 async function unseal(s) {
-  const [v, a, b] = String(s).split('.'); if (v !== 'jg1' || !a || !b) return null;
+  const [v, a, b] = String(s).split(':'); if (v !== 'jg2' || !a || !b) return null;
   try { return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: u8(a) }, await locKey(), u8(b)))); } catch (e) { return null; }
 }
 function applyPeer(o) {
