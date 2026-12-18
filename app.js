@@ -71,9 +71,9 @@ function locate(cb, quiet) {
 }
 
 /* ---------- map links ---------- */
-function placeQuery(p, day) { return p.geo ? `${p.lat},${p.lon}` : `${p.name}, ${day ? day.town || day.island : ''}`; }
+function placeQuery(p, day) { return p.geo ? `${p.lat},${p.lon}` : p.addr ? `${p.name}, ${p.addr}` : `${p.name}, ${day ? day.town || day.island : ''}`; }
 function gmapPlace(p, day) { return 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(placeQuery(p, day)); }
-function amapPlace(p, day) { return `https://maps.apple.com/?q=${encodeURIComponent(p.geo ? (p.name || 'مکان') : p.name)}&ll=${p.lat},${p.lon}`; }
+function amapPlace(p, day) { return p.lat ? `https://maps.apple.com/?q=${encodeURIComponent(p.geo ? (p.name || 'مکان') : p.name)}&ll=${p.lat},${p.lon}` : `https://maps.apple.com/?q=${encodeURIComponent(placeQuery(p, day))}`; }
 function gmapDir(points, mode) {
   const ll = q => `${q.lat},${q.lon}`;
   const dest = points[points.length - 1], wps = points.slice(0, -1);
@@ -91,8 +91,8 @@ function ratingHtml(p) {
   const parts = p.rating.map(([s, v, n]) => `<span class="rt">⭐ <bdi>${esc(s)}</bdi>: ${typeof v === 'number' ? `<b>${nfa(v)}</b> از ۵${n ? `، ${nfa(n)} نظر` : ''}` : `<bdi>${esc(v)}</bdi>`}</span>`);
   return `<div class="rating">${parts.join('')}<div class="small">${p.rsrc ? 'به نقل از ' + esc(p.rsrc) + '، ' : ''}دسامبر ۲۰۲۶</div></div>`;
 }
-const CAT = { see: { fa: 'دیدنی', c: 'var(--see)', i: '👁' }, eat: { fa: 'خوراک', c: 'var(--eat)', i: '🍽' }, vibe: { fa: 'حال‌وهوا', c: 'var(--vibe)', i: '✨' }, mine: { fa: 'ذخیرهٔ من', c: 'var(--mine)', i: '📌' } };
-const CATHEX = { see: '#1b998b', eat: '#e8590c', vibe: '#7b4fd6', mine: '#c2185b' };
+const CAT = { see: { fa: 'دیدنی', c: 'var(--see)', i: '👁' }, eat: { fa: 'خوراک', c: 'var(--eat)', i: '🍽' }, vibe: { fa: 'حال‌وهوا', c: 'var(--vibe)', i: '✨' }, mine: { fa: 'ذخیرهٔ من', c: 'var(--mine)', i: '📌' }, iron: { fa: 'اتو و خشک‌شویی', c: 'var(--iron)', i: '👔' } };
+const CATHEX = { see: '#1b998b', eat: '#e8590c', vibe: '#7b4fd6', mine: '#c2185b', iron: '#3949ab' };
 const TIER = { easy: { fa: 'قدم‌زدن آرام', c: 'var(--easy)', i: '🚶', hex: '#2a9d8f' }, half: { fa: 'نیم‌روز', c: 'var(--half)', i: '🌿', hex: '#e9a23b' }, far: { fa: 'ماجراجویی', c: 'var(--far)', i: '🧭', hex: '#e76f51' } };
 const EFF = ['', '🟢 آسان', '🟡 متوسط', '🔴 سخت‌تر'];
 let toastT;
@@ -297,6 +297,7 @@ function placeCard(p, d, n) {
     <div><div class="nm">${esc(p.name)}</div>
       <div class="cat">${c.fa}${p.effort ? ' · ' + EFF[p.effort] : ''}</div>
       <p>${esc(p.desc || p.note || '')}</p>
+      ${p.addr ? `<div class="dist">📮 <bdi>${esc(p.addr)}</bdi>${p.approx ? ' · جای نشانه روی نقشه تقریبی است' : ''}</div>` : ''}
       ${dist ? `<div class="dist">${dist}</div>` : ''}
       ${xmBadge(p)}${shoeLine(p)}
       ${ratingHtml(p)}
@@ -305,8 +306,9 @@ function placeCard(p, d, n) {
       <button class="star" data-star="${esc(p.id)}" aria-label="ذخیره">${isStar ? '⭐' : '☆'}</button>
       ${p.lat ? `<button class="btn sm alt" data-onmap="${esc(p.id)}">🗺 روی نقشه</button>` : ''}
       ${p.lat || p.name ? `<a class="btn sm alt" href="${gmapPlace(p, d)}" target="_blank" rel="noopener">Google Maps</a>` : ''}
-      ${p.lat ? `<a class="btn sm alt" href="${amapPlace(p, d)}" target="_blank" rel="noopener">Apple Maps</a>` : ''}
-      ${!p.geo && !String(p.id).startsWith('c') ? `<a class="btn sm alt" href="${taSearch(p, d)}" target="_blank" rel="noopener">Tripadvisor</a>` : ''}
+      ${p.lat || p.addr ? `<a class="btn sm alt" href="${amapPlace(p, d)}" target="_blank" rel="noopener">Apple Maps</a>` : ''}
+      ${p.tel ? `<a class="btn sm" href="tel:${esc(p.tel)}">📞 تماس</a>` : ''}
+      ${!p.geo && p.cat !== 'iron' && !String(p.id).startsWith('c') ? `<a class="btn sm alt" href="${taSearch(p, d)}" target="_blank" rel="noopener">Tripadvisor</a>` : ''}
       ${p.link || p.url ? `<a class="btn sm alt" href="${esc(p.link || p.url)}" target="_blank" rel="noopener">🔗 سایت</a>` : ''}
       <button class="btn sm alt" data-share="${esc(p.id)}">↗ اشتراک</button>
     </div></div>`;
@@ -361,7 +363,7 @@ function renderDay() {
   ${d.checklist ? `<h2 class="sec">✅ ${d.last ? 'صبح آخر' : 'عصر اول در کشتی'}</h2><ol class="check">${d.checklist.map(c => `<li>${esc(c)}</li>`).join('')}</ol>` : ''}
   ${d.plans.length ? `<h2 class="sec">سه پیشنهاد برای امروز <small>هر کس هر کدام را که دوست دارد</small></h2>${d.plans.map((p, i) => planCard(p, d, i, openSet)).join('')}` : ''}
   ${d.places.length || mine.length ? `<h2 class="sec">جاها <small>${fa(d.places.length)} مکان</small></h2>
-  <div class="filters">${[['all', 'همه'], ['see', '👁 دیدنی'], ['eat', '🍽 خوراک'], ['vibe', '✨ حال‌وهوا'], ['star', '⭐ ذخیره‌شده']].map(([k, t]) => `<button data-f="${k}" class="${catFilter === k ? 'on' : ''}">${t}</button>`).join('')}</div>
+  <div class="filters">${[['all', 'همه'], ['see', '👁 دیدنی'], ['eat', '🍽 خوراک'], ['vibe', '✨ حال‌وهوا'], ...(d.places.some(p => p.cat === 'iron') ? [['iron', '👔 اتو']] : []), ['star', '⭐ ذخیره‌شده']].map(([k, t]) => `<button data-f="${k}" class="${catFilter === k ? 'on' : ''}">${t}</button>`).join('')}</div>
   ${list.map(p => placeCard(p, d, d.places.indexOf(p) + 1)).join('') || '<div class="empty">موردی نیست</div>'}
   ${mine.length ? `<h2 class="sec">📌 اضافه‌شده توسط شما</h2>${mine.map(p => placeCard(p, d)).join('')}` : ''}` : ''}
   ${d.last || d.embark || d.sea ? '' : `<div class="btns" style="margin-top:16px"><button class="btn or" data-go="ret">⛴ تنظیم هشدار بازگشت</button><button class="btn alt" data-vote="1">🗳 رأی دادن در تلگرام</button></div>`}`;
